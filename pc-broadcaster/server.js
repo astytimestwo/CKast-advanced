@@ -27,6 +27,7 @@ const {
     chooseAudioFollowAction,
     resolveFileStartTime
 } = require('./lib/fileSync');
+const { createTvUsbSyncSession } = require('./lib/tvUsbSyncSession');
 
 const app = express();
 const server = http.createServer(app);
@@ -590,124 +591,19 @@ function findLocalMatchingFile(targetFileName) {
 function handleTvUsbSyncConnection(ws, req) {
     console.log('[CKast Sync] TV USB Video player connected from ' + req.socket.remoteAddress);
 
-    let tvPlaybackState = 'idle';
-    let seekDebounceTimer = null;
-    let openStartTimer = null;
+    const syncSession = createTvUsbSyncSession({
+        player,
+        findLocalMatchingFile,
+        log: (message) => console.log(message),
+        reportError
+    });
 
-    ws.on('message', async (message, isBinary) => {
-        if (isBinary) return;
-        try {
-            const payload = JSON.parse(message.toString('utf8'));
-            if (!payload || !payload.type) return;
-
-            if (payload.type === 'open') {
-                tvPlaybackState = 'opening';
-                if (openStartTimer) clearTimeout(openStartTimer);
-                if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
-
-                const matchedFile = findLocalMatchingFile(payload.file);
-                if (matchedFile) {
-                    console.log('[CKast Sync] TV opened ' + payload.file + ' -> Matched PC audio file: ' + matchedFile);
-                    await player.open(matchedFile);
-                    try { await player.setSpeed(1.0); } catch (e) {}
-                } else {
-                    console.log('[CKast Sync] TV opened ' + payload.file + ' (Place matching file in Ckast-advanced/media/ for local PC audio)');
-                }
-            } else if (payload.type === 'play') {
-                tvPlaybackState = 'playing';
-                if (openStartTimer) clearTimeout(openStartTimer);
-                if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
-
-                const status = player.getStatus();
-                if (status.loaded) {
-                    if (Number.isFinite(payload.timePos)) {
-                        try { await player.seek(payload.timePos); } catch (e) {}
-                    }
-                    try { await player.setSpeed(1.0); } catch (e) {}
-                    await player.play();
-                    console.log('[CKast Sync] Playback started at ' + (payload.timePos || 0) + 's');
-                }
-            } else if (payload.type === 'pause') {
-                tvPlaybackState = 'paused';
-                if (openStartTimer) clearTimeout(openStartTimer);
-                if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
-
-                await player.pause();
-                if (Number.isFinite(payload.timePos)) {
-                    try { await player.seek(payload.timePos); } catch (e) {}
-                }
-                console.log('[CKast Sync] Playback paused at ' + (payload.timePos || 0) + 's');
-            } else if (payload.type === 'seek') {
-                tvPlaybackState = 'seeking';
-                if (openStartTimer) clearTimeout(openStartTimer);
-                const targetTime = Number.isFinite(payload.targetTime) ? payload.targetTime : payload.timePos;
-
-                if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
-                seekDebounceTimer = setTimeout(async () => {
-                    try {
-                        const status = player.getStatus();
-                        if (status.loaded && Number.isFinite(targetTime)) {
-                            await player.pause();
-                            await player.seek(targetTime);
-                            try { await player.setSpeed(1.0); } catch (e) {}
-                        }
-                    } catch (e) {}
-                }, 40);
-            } else if (payload.type === 'seek_done') {
-                if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
-                const status = player.getStatus();
-                if (status.loaded) {
-                    if (Number.isFinite(payload.timePos)) {
-                        try { await player.seek(payload.timePos); } catch (e) {}
-                    }
-                    if (tvPlaybackState !== 'paused') {
-                        try { await player.setSpeed(1.0); } catch (e) {}
-                        await player.play();
-                        tvPlaybackState = 'playing';
-                        console.log('[CKast Sync] Seek settled -> audio resumed at ' + (payload.timePos || 0) + 's');
-                    }
-                }
-            } else if (payload.type === 'sync_state') {
-                // If TV is paused or user paused, strictly ensure MPV is paused
-                if (payload.state === 'PAUSED' || tvPlaybackState === 'paused') {
-                    const status = player.getStatus();
-                    if (status.loaded && !status.paused) {
-                        await player.pause();
-                    }
-                    return;
-                }
-
-                // If TV just opened a file and started playing frames (t > 0), trigger initial start
-                if (tvPlaybackState === 'opening' && Number.isFinite(payload.currentTime)) {
-                    if (openStartTimer) clearTimeout(openStartTimer);
-                    openStartTimer = setTimeout(async () => {
-                        try {
-                            const status = player.getStatus();
-                            if (status.loaded && status.paused && tvPlaybackState !== 'paused') {
-                                try { await player.seek(payload.currentTime); } catch (e) {}
-                                try { await player.setSpeed(1.0); } catch (e) {}
-                                await player.play();
-                                tvPlaybackState = 'playing';
-                                console.log('[CKast Sync] Initial playback started from TV sync at ' + payload.currentTime + 's');
-                            }
-                        } catch (e) {}
-                    }, 15);
-                }
-            } else if (payload.type === 'stop') {
-                tvPlaybackState = 'idle';
-                if (openStartTimer) clearTimeout(openStartTimer);
-                if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
-                await player.stop();
-                console.log('[CKast Sync] Playback stopped');
-            }
-        } catch (err) {
-            reportError('tv_usb_sync_message_error', err);
-        }
+    ws.on('message', (message, isBinary) => {
+        syncSession.receive(message, isBinary);
     });
 
     ws.on('close', () => {
-        if (openStartTimer) clearTimeout(openStartTimer);
-        if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
+        syncSession.close();
         console.log('[CKast Sync] TV USB Video player disconnected');
     });
 

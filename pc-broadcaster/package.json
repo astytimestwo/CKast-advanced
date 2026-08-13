@@ -10,7 +10,7 @@
     "package": "electron-forge package",
     "make": "electron-forge make",
     "test": "node --test",
-    "check": "node --check server.js && node --check electron/main.js && node --check electron/preload.js && node --check electron/ipcHandlers.js && node --check renderer/app.js && node --check lib/fileVideoStreamer.js && node --check lib/libraryService.js && node --check lib/sessionCoordinator.js && node --check lib/startupSettings.js && node --check lib/thumbnailService.js && node --check lib/toolManager.js"
+    "check": "node --check server.js && node --check electron/main.js && node --check electron/preload.js && node --check electron/ipcHandlers.js && node --check renderer/app.js && node --check lib/fileVideoStreamer.js && node --check lib/libraryService.js && node --check lib/sessionCoordinator.js && node --check lib/startupSettings.js && node --check lib/thumbnailService.js && node --check lib/toolManager.js && node --check lib/tvUsbSyncSession.js"
   },
   "engines": {
     "node": ">=20"
