@@ -1,0 +1,38 @@
+# Existing reference checkout with its own Git history
+/legacy/
+
+# Local media library
+/media/
+
+# Dependencies
+node_modules/
+
+# Runtime state, generated fixtures, and build output
+.runtime/
+out/
+dist/
+build/
+*.wgt
+*.tpk
+*.zip
+
+# Third-party runtime binaries managed outside this repository
+/pc-broadcaster/vendor/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local configuration and secrets
+.env
+.env.*
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
