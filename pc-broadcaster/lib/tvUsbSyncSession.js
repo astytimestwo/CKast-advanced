@@ -5,6 +5,7 @@ const DEFAULT_OPEN_START_MS = 15;
 function createTvUsbSyncSession(options = {}) {
     const player = options.player;
     const findLocalMatchingFile = options.findLocalMatchingFile || (() => null);
+    const mediaDirectory = options.mediaDirectory || 'the configured PC media folder';
     const log = options.log || (() => {});
     const reportError = options.reportError || (() => {});
     const seekDebounceMs = Number.isFinite(options.seekDebounceMs)
@@ -128,7 +129,7 @@ function createTvUsbSyncSession(options = {}) {
                 await setNormalSpeed();
             } else {
                 log('[CKast Sync] TV opened ' + payload.file
-                    + ' (Place matching file in Ckast-advanced/media/ for local PC audio)');
+                    + ' (Place matching file in ' + mediaDirectory + ' for local PC audio)');
             }
         });
     }
@@ -317,4 +318,3 @@ module.exports = {
     DEFAULT_SEEK_DEBOUNCE_MS,
     DEFAULT_SEEK_FALLBACK_MS
 };
-

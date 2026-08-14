@@ -27,6 +27,7 @@ const {
     chooseAudioFollowAction,
     resolveFileStartTime
 } = require('./lib/fileSync');
+const { DEFAULT_LIBRARY_ROOT } = require('./lib/appPaths');
 const { createTvUsbSyncSession } = require('./lib/tvUsbSyncSession');
 
 const app = express();
@@ -557,8 +558,11 @@ function getPlayerBundle() {
 }
 
 const mediaDirs = [
-    path.resolve(__dirname, '..', 'media'),
-    path.resolve(__dirname, '..', '..', 'media')
+    path.resolve(
+        process.env.CKAST_MEDIA_DIR
+        || process.env.CKAST_LIBRARY_DIR
+        || DEFAULT_LIBRARY_ROOT
+    )
 ];
 
 function findLocalMatchingFile(targetFileName) {
@@ -594,6 +598,7 @@ function handleTvUsbSyncConnection(ws, req) {
     const syncSession = createTvUsbSyncSession({
         player,
         findLocalMatchingFile,
+        mediaDirectory: mediaDirs[0],
         log: (message) => console.log(message),
         reportError
     });

@@ -3,6 +3,7 @@ setlocal enabledelayedexpansion
 title CKast Advanced - Laptop PC Audio Server
 
 set "SCRIPT_DIR=%~dp0"
+set "CKAST_MEDIA_DIR=D:\ckast_d"
 cd /d "%SCRIPT_DIR%"
 
 echo ===================================================
@@ -10,8 +11,8 @@ echo   CKast Advanced - PC Audio LAN Server
 echo ===================================================
 echo.
 
-if not exist "%SCRIPT_DIR%media" (
-    mkdir "%SCRIPT_DIR%media"
+if not exist "%CKAST_MEDIA_DIR%" (
+    mkdir "%CKAST_MEDIA_DIR%"
 )
 
 if not exist "%SCRIPT_DIR%pc-broadcaster\server.js" (
@@ -29,7 +30,7 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8080" ^| findstr "LISTENING
     )
 )
 
-echo [*] Local Media Directory: %SCRIPT_DIR%media\
+echo [*] Local Media Directory: %CKAST_MEDIA_DIR%\
 echo [*] Laptop IP Addresses:
 for /f "tokens=2 delims=:" %%i in ('ipconfig ^| findstr /i "IPv4"') do (
     set "IP_ADDR=%%i"

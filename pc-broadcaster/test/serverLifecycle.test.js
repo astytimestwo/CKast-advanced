@@ -5,6 +5,14 @@ const test = require('node:test');
 
 const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
 
+test('USB sync media matching defaults to the D drive library', () => {
+    assert.match(serverSource, /require\('\.\/lib\/appPaths'\)/);
+    assert.match(
+        serverSource,
+        /process\.env\.CKAST_MEDIA_DIR[\s\S]*?process\.env\.CKAST_LIBRARY_DIR[\s\S]*?DEFAULT_LIBRARY_ROOT/
+    );
+});
+
 test('desktop reconnect rebases capture timing to the replacement TV pipeline', () => {
     assert.match(
         serverSource,

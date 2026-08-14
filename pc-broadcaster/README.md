@@ -23,6 +23,9 @@ npm install
 ## Running the Server
 You have two options to bring your PC broadcast network online:
 
+The USB/network-player audio matcher uses `D:\ckast_d` as its media directory. Set
+`CKAST_MEDIA_DIR` before starting the server if you need to override that location.
+
 ### Option A: The Automated Script (Recommended)
 Simply double click the `start.bat` file located inside this folder.
 This script acts as a smart launcher:
