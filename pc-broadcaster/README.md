@@ -59,8 +59,9 @@ switches the PC audio immediately without seeking, pausing, or restarting the TV
 File FFmpeg input is paced in real time. For synchronized play and every restart, CKast
 pauses MPV, resets the TV pipeline, and waits for receiver telemetry to prove that the
 requested buffer is ready before resuming. A 30-second readiness timeout is shown in the
-dashboard and does not force playback. MPV keeps its playback window visible so Windows and
-MPV playback controls remain available while the TV receives the separately encoded stream.
+dashboard and does not force playback. MPV keeps its control window visible, but CKast disables
+MPV video decoding because the TV already handles the picture. Windows and MPV audio controls
+remain available without decoding the same high-bitrate video twice.
 
 Subtitle notes:
 - CKast uses FFmpeg burn-in: subtitle pixels become part of the TV video. The TV does not receive a separate subtitle track, so changing or disabling subtitles requires a video-stream restart.

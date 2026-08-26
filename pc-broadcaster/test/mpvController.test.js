@@ -66,13 +66,14 @@ function createController(processes) {
     return { controller, sockets };
 }
 
-test('MPV launches with the visible playback window used by the working release', () => {
+test('MPV keeps visible controls without decoding the duplicate video stream', () => {
     assert.equal(typeof buildMpvArgs, 'function');
 
     const args = buildMpvArgs('\\\\.\\pipe\\ckast-test');
 
     assert.ok(args.includes('--force-window=yes'));
-    assert.ok(!args.includes('--video=no'));
+    assert.ok(args.includes('--video=no'));
+    assert.ok(args.includes('--audio-display=no'));
 });
 
 test('MPV controller accepts process and socket boundaries', () => {

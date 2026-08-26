@@ -71,6 +71,8 @@ function buildMpvArgs(pipePath) {
     return [
         '--idle=yes',
         '--force-window=yes',
+        '--video=no',
+        '--audio-display=no',
         '--pause=yes',
         '--input-terminal=no',
         '--terminal=no',
