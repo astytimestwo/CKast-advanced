@@ -1,3 +1,8 @@
+// Laptop audio plays this much later than the TV picture (tuned for the
+// user's 3.0 speaker setup). Applied to every sync seek, so it holds after
+// play, pause, seek and reconnect alike.
+const PC_AUDIO_DELAY_SECONDS = 0.006;
+
 // A complete intent survives reconnects; only successful MPV operations are acknowledged.
 function createPlaybackIntentReceiver({ player, findLocalMatchingFile, send = () => {}, reportError = () => {}, beforeApply = Promise.resolve() }) {
     let clientId = null;
@@ -63,7 +68,7 @@ function createPlaybackIntentReceiver({ player, findLocalMatchingFile, send = ()
                     if (!current()) continue;
                     await player.pause();
                     if (!current()) continue;
-                    await player.seek(intent.position);
+                    await player.seek(Math.max(0, intent.position - PC_AUDIO_DELAY_SECONDS));
                     if (!current()) continue;
                     await player.setSpeed(1);
                     if (!current()) continue;
@@ -114,4 +119,4 @@ function createPlaybackIntentReceiver({ player, findLocalMatchingFile, send = ()
     };
 }
 
-module.exports = { createPlaybackIntentReceiver };
+module.exports = { createPlaybackIntentReceiver, PC_AUDIO_DELAY_SECONDS };

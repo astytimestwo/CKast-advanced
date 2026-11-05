@@ -149,3 +149,23 @@ test('TV subtitle acknowledgements are idempotent and reject another movie', asy
     assert.match(socket.sent.at(-1).error, /movie has changed/);
     assert.equal(h.subtitleCalls.length, 1);
 });
+
+test('laptop audio is placed 6 ms behind the TV position on every sync seek', async () => {
+    const { createPlaybackIntentReceiver, PC_AUDIO_DELAY_SECONDS } = require('../lib/playbackIntent');
+    assert.equal(PC_AUDIO_DELAY_SECONDS, 0.006);
+    const seeks = [];
+    const status = { loaded: false, paused: true };
+    const player = {
+        getStatus: () => status, stop: async () => { status.loaded = false; },
+        open: async () => { status.loaded = true; }, pause: async () => {}, play: async () => {},
+        seek: async (time) => { seeks.push(time); }, setSpeed: async () => {}
+    };
+    const receiver = createPlaybackIntentReceiver({ player, findLocalMatchingFile: () => 'C:/media/movie.mkv' });
+    receiver.receive({ clientId: 'tv', revision: 1, state: 'playing', position: 10, file: 'movie.mkv' });
+    await receiver.whenIdle();
+    receiver.receive({ clientId: 'tv', revision: 2, state: 'playing', position: 0.002, file: 'movie.mkv' });
+    await receiver.whenIdle();
+    assert.equal(seeks.length, 2);
+    assert.ok(Math.abs(seeks[0] - 9.994) < 1e-9, 'seek lands 6 ms before the TV position');
+    assert.equal(seeks[1], 0, 'never seeks before the start of the file');
+});
