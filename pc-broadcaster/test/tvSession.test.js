@@ -29,8 +29,8 @@ test('replacing the TV socket closes and invalidates the previous client', () =>
     session.replaceSocket(second);
 
     assert.deepEqual(first.closed, { code: 1000, reason: 'Superseded TV connection' });
-    assert.equal(session.acceptTelemetry(first, { currentTime: 111 }), false);
-    assert.equal(session.acceptTelemetry(second, { currentTime: 5 }), true);
+    assert.equal(session.acceptTelemetry(first, { generation: session.generation, currentTime: 111 }), false);
+    assert.equal(session.acceptTelemetry(second, { generation: session.generation, currentTime: 5 }), true);
     assert.equal(session.getStatus().telemetry.currentTime, 5);
 });
 
@@ -39,7 +39,7 @@ test('changing TV mode clears telemetry and pending readiness', () => {
     const socket = new FakeSocket();
     session.replaceSocket(socket);
     session.beginMode('file');
-    session.acceptTelemetry(socket, { currentTime: 2 });
+    session.acceptTelemetry(socket, { generation: session.generation, currentTime: 2 });
     session.armReadiness({ targetBufferSeconds: 5 });
 
     const generation = session.getStatus().generation;
@@ -156,4 +156,17 @@ test('closing the TV session closes and detaches its socket', () => {
     assert.deepEqual(socket.closed, { code: 1001, reason: 'CKast server shutting down' });
     assert.equal(session.getStatus().connected, false);
     assert.equal(session.getStatus().mode, 'idle');
+});
+
+
+test('old and unstamped telemetry cannot satisfy a new pipeline', () => {
+    const session = new TvSession();
+    const socket = new FakeSocket();
+    session.replaceSocket(socket);
+    const old = session.generation;
+    session.beginMode('file');
+    assert.equal(session.acceptTelemetry(socket, { generation: old, currentTime: 50 }), false);
+    assert.equal(session.acceptTelemetry(socket, { currentTime: 50 }), false);
+    assert.equal(session.getStatus().telemetry, null);
+    assert.equal(session.acceptTelemetry(socket, { generation: session.generation, currentTime: 1 }), true);
 });

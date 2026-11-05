@@ -175,3 +175,11 @@ test('tool manager falls back to a second checksum-pinned source', async () => {
         'https://fallback.invalid/ffmpeg.zip'
     ]);
 });
+
+
+test('FFmpeg uses a permanent tagged publisher archive with its pinned digest', () => {
+    const entry = DEFAULT_TOOL_MANIFEST.ffmpeg;
+    assert.equal(entry.url, 'https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip');
+    assert.equal(entry.sha256, 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673');
+    assert.ok(!(entry.fallbacks || []).some(source => source.url.includes('/autobuild-')));
+});

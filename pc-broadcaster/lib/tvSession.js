@@ -75,6 +75,7 @@ class TvSession {
 
     acceptTelemetry(socket, payload) {
         if (socket !== this.socket) return false;
+        if (!payload || payload.generation !== this.generation) return false;
         this.telemetry = {
             ...(payload || {}),
             receivedAt: Date.now(),

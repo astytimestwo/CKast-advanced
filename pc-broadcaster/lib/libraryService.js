@@ -67,10 +67,13 @@ function matchExternalSubtitles(moviePath, subtitlePaths) {
         }));
 }
 
-function collectFiles(root) {
+function collectFiles(root, errors = []) {
     const files = [];
     const visit = (directory) => {
-        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        let entries;
+        try { entries = fs.readdirSync(directory, { withFileTypes: true }); }
+        catch (err) { if (directory === root) throw err; errors.push(directory + ': ' + err.message); return; }
+        for (const entry of entries) {
             if (entry.name.startsWith('.')) continue;
             const target = path.join(directory, entry.name);
             if (entry.isSymbolicLink()) continue;
@@ -108,12 +111,15 @@ class LibraryService extends EventEmitter {
         this.revision = 0;
         this.scanning = false;
         this.error = null;
+        this.scanGeneration = 0;
         this.watcher = null;
         this.watchTimer = null;
     }
 
     setRoot(root) {
         this.stopWatching();
+        this.scanGeneration++;
+        this.scanning = false;
         this.root = path.resolve(root);
         this.items = [];
         this.revision += 1;
@@ -134,68 +140,51 @@ class LibraryService extends EventEmitter {
     }
 
     async scan() {
+        const generation = ++this.scanGeneration;
+        const root = this.root;
+        const current = () => generation === this.scanGeneration;
         this.scanning = true;
         this.error = null;
+        const items = [];
+        const errors = [];
         try {
-            if (!fs.existsSync(this.root)) {
-                this.items = [];
-                this.error = `Library folder does not exist: ${this.root}`;
-                this.revision += 1;
-                return this.getSnapshot();
+            const allFiles = collectFiles(root, errors);
+            const subtitles = allFiles.filter(file => SUBTITLE_EXTENSIONS.has(path.extname(file).toLowerCase()));
+            const movies = allFiles.filter(file => MOVIE_EXTENSIONS.has(path.extname(file).toLowerCase())).sort();
+            for (const filePath of movies) {
+                if (!current()) return this.getSnapshot();
+                try {
+                    const stats = fs.statSync(filePath);
+                    const media = await this.metadataLoader(filePath);
+                    if (!current()) return this.getSnapshot();
+                    const video = media.video && media.video[0] || {};
+                    const posterPath = findPoster(filePath, allFiles);
+                    const item = {
+                        id: movieId(filePath), title: path.basename(filePath, path.extname(filePath)),
+                        filePath, relativePath: path.relative(root, filePath), size: stats.size,
+                        modifiedAt: stats.mtimeMs, duration: Number(media.duration) || 0,
+                        width: Number(video.width) || 0, height: Number(video.height) || 0,
+                        audioCount: Array.isArray(media.audio) ? media.audio.length : 0,
+                        subtitleCount: Array.isArray(media.subtitles) ? media.subtitles.length : 0,
+                        externalSubtitles: matchExternalSubtitles(filePath, subtitles),
+                        posterPath, previewPath: posterPath, media
+                    };
+                    if (!item.previewPath) {
+                        try { item.previewPath = await this.previewGenerator(item); }
+                        catch (err) { errors.push(path.basename(filePath) + ': preview unavailable: ' + err.message); }
+                    }
+                    items.push(item);
+                } catch (err) { errors.push(path.basename(filePath) + ': ' + err.message); }
             }
-
-            const allFiles = collectFiles(this.root);
-            const subtitlePaths = allFiles.filter((filePath) =>
-                SUBTITLE_EXTENSIONS.has(path.extname(filePath).toLowerCase())
-            );
-            const moviePaths = allFiles.filter((filePath) =>
-                MOVIE_EXTENSIONS.has(path.extname(filePath).toLowerCase())
-            );
-            const items = [];
-
-            for (const filePath of moviePaths.sort((left, right) => left.localeCompare(right))) {
-                const stats = fs.statSync(filePath);
-                const media = await this.metadataLoader(filePath);
-                const video = media.video && media.video[0] ? media.video[0] : {};
-                const posterPath = findPoster(filePath, allFiles);
-                const item = {
-                    id: movieId(filePath),
-                    title: path.basename(filePath, path.extname(filePath)),
-                    filePath,
-                    relativePath: path.relative(this.root, filePath),
-                    size: stats.size,
-                    modifiedAt: stats.mtimeMs,
-                    duration: Number(media.duration) || 0,
-                    width: Number(video.width) || 0,
-                    height: Number(video.height) || 0,
-                    audioCount: Array.isArray(media.audio) ? media.audio.length : 0,
-                    subtitleCount: Array.isArray(media.subtitles) ? media.subtitles.length : 0,
-                    externalSubtitles: matchExternalSubtitles(filePath, subtitlePaths),
-                    posterPath,
-                    previewPath: posterPath,
-                    media
-                };
-                if (!item.previewPath) {
-                    item.previewPath = await this.previewGenerator(item);
-                }
-                items.push(item);
-            }
-
+        } catch (err) { errors.push('Library folder unavailable: ' + root + ': ' + err.message); }
+        if (current()) {
             this.items = items;
-            this.revision += 1;
+            this.error = errors.length ? errors.join('; ') : null;
             this.scanning = false;
+            this.revision++;
             this.emit('changed', this.getSnapshot());
-            return this.getSnapshot();
-        } catch (err) {
-            this.items = [];
-            this.error = err.message;
-            this.revision += 1;
-            this.scanning = false;
-            this.emit('changed', this.getSnapshot());
-            return this.getSnapshot();
-        } finally {
-            this.scanning = false;
         }
+        return this.getSnapshot();
     }
 
     startWatching() {

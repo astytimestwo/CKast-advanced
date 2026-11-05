@@ -844,6 +844,8 @@ function handleStream(req, res, query) {
                     if (m[1] === '' && m[2] !== '') { start = size - parseInt(m[2], 10); end = size - 1; } // suffix range
                 }
             }
+            start = Math.max(0, start);
+            end = Math.min(size - 1, end);
             if (start > end || start >= size) {
                 c.close(file.fileId);
                 cors(res, 416, 'text/plain', { 'Content-Range': 'bytes */' + size });

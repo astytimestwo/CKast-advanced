@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const test = require('node:test');
 
-const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8').replace(/\r\n/g, '\n');
 
 test('USB sync media matching defaults to the D drive library', () => {
     assert.match(serverSource, /require\('\.\/lib\/appPaths'\)/);

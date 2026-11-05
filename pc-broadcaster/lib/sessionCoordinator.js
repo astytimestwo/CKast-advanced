@@ -16,7 +16,7 @@ function buildSessionSnapshot({ libraryId, filePath, status }) {
         positionSeconds: Math.max(0, finiteNumber(player.timePos)),
         durationSeconds: Math.max(0, finiteNumber(player.duration)),
         volume: Math.max(0, Math.min(100, finiteNumber(player.volume, 100))),
-        audioTrackId: Number.isInteger(Number(player.selectedAudioTrackId))
+        audioTrackId: player.selectedAudioTrackId != null && Number(player.selectedAudioTrackId) > 0 && Number.isInteger(Number(player.selectedAudioTrackId))
             ? Number(player.selectedAudioTrackId)
             : null,
         audioDelaySeconds: finiteNumber(player.audioDelay),
@@ -46,7 +46,7 @@ async function restoreSession(session, actions) {
     await actions.openMedia({ filePath: session.filePath });
     await actions.setStreamOptions(session.streamOptions || {});
     await actions.setVolume({ volume: session.volume });
-    if (Number.isInteger(Number(session.audioTrackId))) {
+    if (session.audioTrackId != null && Number(session.audioTrackId) > 0 && Number.isInteger(Number(session.audioTrackId))) {
         await actions.setAudioTrack({ audioTrackId: Number(session.audioTrackId) });
     }
     await actions.setAudioDelay({

@@ -27,15 +27,11 @@ const DEFAULT_TOOL_MANIFEST = {
     },
     ffmpeg: {
         version: '8.0.1',
-        url: 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.0.1-essentials_build.zip',
+        // Gyan's website rotates old packages out; tagged GitHub releases
+        // retain the exact archive covered by this pinned checksum.
+        provider: 'Gyan GitHub release archive',
+        url: 'https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip',
         sha256: 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673',
-        fallbacks: [
-            {
-                provider: 'BtbN GitHub',
-                url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-18-13-13/ffmpeg-n8.1.2-22-g94138f6973-win64-gpl-8.1.zip',
-                sha256: '764716fa5cff555431791945f15db61c0aa85cc61023bfe36668f32f2b256b62'
-            }
-        ],
         binaries: ['ffmpeg.exe', 'ffprobe.exe']
     }
 };
