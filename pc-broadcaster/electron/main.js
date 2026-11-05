@@ -325,6 +325,14 @@ const desktopServices = {
         await library.scan();
         return publicLibrarySnapshot();
     },
+    chooseTvSubtitle: async () => {
+        const result = await dialog.showOpenDialog(mainWindow, {
+            title: 'Send SRT subtitles to the current TV movie',
+            properties: ['openFile'], filters: [{ name: 'SubRip subtitles', extensions: ['srt'] }]
+        });
+        if (result.canceled || !result.filePaths[0]) return { canceled: true };
+        return actions.sendTvSubtitle(result.filePaths[0]);
+    },
     chooseLibraryRoot: async () => {
         const result = await dialog.showOpenDialog(mainWindow, {
             title: 'Choose your CKast movie folder',

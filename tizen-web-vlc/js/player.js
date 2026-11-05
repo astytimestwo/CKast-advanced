@@ -23,6 +23,8 @@ var Player = (function () {
     var BACKEND_AVPLAY = 'avplay';
     var BACKEND_HTML5  = 'html5';
     var backend = BACKEND_NONE;
+    var seekToken = 0;
+    var externalSubToken = 0;
 
     function isLocalUrl(url) {
         return /^file:\/\//.test(url) || /^\//.test(url);
@@ -243,6 +245,7 @@ var Player = (function () {
          * blank cue (text=" ", dur=0) to clear between cues, but we still
          * add a safety timer in case the last cue at end-of-stream never
          * gets one. */
+        if (durationMs === 0) return; // The external cue poller owns its lifetime.
         var d = 0;
         if (typeof durationMs === 'number' && durationMs > 0) {
             d = durationMs >= 100000 ? Math.round(durationMs / 1000) : durationMs;
@@ -264,6 +267,7 @@ var Player = (function () {
      * is unreliable. */
     function startExternalSubtitle(sub) {
         stopExternalSubtitle();
+        var token = externalSubToken;
         // Incremental embedded tracks publish one stable cue array up front.
         // Keep that reference so the poller automatically sees cues appended
         // by the background scanner without rewriting a growing SRT file.
@@ -275,6 +279,7 @@ var Player = (function () {
         }
         if (!sub || typeof Browser === 'undefined' || !Browser.readSubtitleText) return;
         Browser.readSubtitleText(sub, function (err, text) {
+            if (token !== externalSubToken) return;
             if (err) {
                 if (typeof Debug !== 'undefined') Debug.error('external sub load: ' + (err.message || err));
                 return;
@@ -294,6 +299,7 @@ var Player = (function () {
         });
     }
     function stopExternalSubtitle() {
+        externalSubToken++;
         clearInterval(extPollTimer);
         extPollTimer = null;
         extCues = null;
@@ -309,6 +315,7 @@ var Player = (function () {
         } else if (backend === BACKEND_HTML5) {
             t = h5el().currentTime || 0;
         }
+        if (currentExternalSub && currentExternalSub._pc) t -= currentExternalSub.delaySeconds || 0;
         // Find the cue whose [start, end) contains t.  Cues are sorted; we
         // binary-ish search by scanning since N is small.
         var idx = -1;
@@ -476,9 +483,6 @@ var Player = (function () {
                 var t = av().getCurrentTime();
                 var d = av().getDuration();
                 emit('onprogress', { state: s, time: t, duration: d });
-                if (typeof CkastSync !== 'undefined') {
-                    CkastSync.sendEvent({ type: 'sync_state', state: s, currentTime: t / 1000.0 });
-                }
                 var now = Date.now();
                 if (typeof Debug !== 'undefined' && now - avLastDebugT > 5000) {
                     var stuck = (s === 'PLAYING' && t === avLastDebugPos) ?
@@ -573,7 +577,7 @@ var Player = (function () {
                         Debug.player('AV onevent ' + eventType + ' ' +
                                      (typeof eventData === 'string' ? eventData.slice(0, 80) :
                                       JSON.stringify(eventData || '').slice(0, 80)));
-                    if (/sub/i.test(String(eventType)) && eventData) {
+                    if (avNativeSubsAllowed && /sub/i.test(String(eventType)) && eventData) {
                         showSubtitleText(eventData, 5000);
                     }
                 }
@@ -701,7 +705,7 @@ var Player = (function () {
         v.onstalled = function () { emit('onbuffering', true); };
         v.onplaying = function () { emit('onbuffering', false); emit('onstatechange', 'playing'); };
         v.ontimeupdate = function () {
-            emit('onprogress', { state: 'PLAYING', time: (v.currentTime||0) * 1000, duration: (v.duration||0) * 1000 });
+            emit('onprogress', { state: v.paused ? 'PAUSED' : 'PLAYING', time: (v.currentTime||0) * 1000, duration: (v.duration||0) * 1000 });
         };
         v.onended = function () {
             if (typeof Debug !== 'undefined') Debug.player('H5 ended');
@@ -897,6 +901,8 @@ var Player = (function () {
         playerSubtitles = (opts.subtitles) ? opts.subtitles.slice() : [];
         h5Subtitles = playerSubtitles;
         stopExternalSubtitle();    // clear any previous file's poller
+        currentExternalSub = null;
+        seekToken++;
         avNativeSubsAllowed = false;   // don't paint AVPlay's stray first-cue at file open
         currentSpeed = 1;          // playback speed is per-file; reset every open
         backend = pickBackend(url);
@@ -905,6 +911,9 @@ var Player = (function () {
 
         if (typeof CkastSync !== 'undefined') {
             var rawFile = String(url || '').split('?')[0].split('#')[0];
+            var smbPath = /[?&]path=([^&]+)/.exec(String(url || ''));
+            if (smbPath) { try { rawFile = decodeURIComponent(smbPath[1]); } catch (e) {} }
+            rawFile = rawFile.replace(/\\/g, '/');
             var fileName = rawFile.substring(rawFile.lastIndexOf('/') + 1);
             try { fileName = decodeURIComponent(fileName); } catch (e) {}
             CkastSync.sendEvent({ type: 'open', url: url, file: fileName });
@@ -975,6 +984,7 @@ var Player = (function () {
         else                  play();
     }
     function stop() {
+        seekToken++;
         clearTimeout(h5OpenWatchdog);
         cancelEmbeddedSubExtraction('playback stopped');
         stopExternalSubtitle();
@@ -1003,22 +1013,8 @@ var Player = (function () {
         if (typeof CkastSync !== 'undefined') CkastSync.sendEvent({ type: 'stop' });
     }
     function seekRel(deltaMs) {
-        if (backend === BACKEND_HTML5) {
-            var v = h5el();
-            try {
-                var t = v.currentTime + (deltaMs / 1000);
-                v.currentTime = Math.max(0, Math.min(v.duration ? v.duration - 0.5 : t, t));
-                if (typeof CkastSync !== 'undefined') CkastSync.sendEvent({ type: 'seek', timePos: v.currentTime, targetTime: v.currentTime });
-            } catch (e) {}
-        } else if (backend === BACKEND_AVPLAY) {
-            try {
-                var ct = av().getCurrentTime();
-                var d  = av().getDuration();
-                var to = Math.max(0, Math.min(d ? d - 1000 : ct + deltaMs, ct + deltaMs));
-                av().seekTo(to);
-                if (typeof CkastSync !== 'undefined') CkastSync.sendEvent({ type: 'seek', timePos: to / 1000.0, targetTime: to / 1000.0 });
-            } catch (e) {}
-        }
+        var limit = duration();
+        seekTo(Math.max(0, Math.min(limit ? limit - 500 : Infinity, currentTime() + deltaMs)));
     }
     /* onDone (optional) fires when the seek actually completes — AVPlay
      * seeks are asynchronous and can take seconds on network sources, and
@@ -1026,10 +1022,13 @@ var Player = (function () {
      * callers that track the playhead can't infer completion from time
      * samples alone.  Fires on failure too (there is nothing to wait for). */
     function seekTo(ms, onDone) {
+        var token = ++seekToken;
         var fired = false;
+        var fallback;
         var onSeekCompleted = function () {
-            if (fired) return;
+            if (fired || token !== seekToken) return;
             fired = true;
+            clearTimeout(fallback);
             if (typeof CkastSync !== 'undefined') {
                 var curT = (backend === BACKEND_AVPLAY ? (av() ? av().getCurrentTime() : ms) : (h5el() ? h5el().currentTime * 1000 : ms)) / 1000.0;
                 CkastSync.sendEvent({ type: 'seek_done', timePos: curT });
@@ -1037,6 +1036,8 @@ var Player = (function () {
             if (onDone) onDone();
         };
 
+        fallback = setTimeout(onSeekCompleted, 5000);
+        if (typeof CkastSync !== 'undefined') CkastSync.sendEvent({ type: 'seek', targetTime: Math.max(0, ms) / 1000 });
         if (backend === BACKEND_HTML5) {
             try {
                 var v = h5el();
@@ -1045,12 +1046,10 @@ var Player = (function () {
                     onSeekCompleted();
                 });
                 v.currentTime = Math.max(0, ms / 1000);
-                if (typeof CkastSync !== 'undefined') CkastSync.sendEvent({ type: 'seek', timePos: v.currentTime, targetTime: v.currentTime });
             } catch (e) { onSeekCompleted(); }
         } else if (backend === BACKEND_AVPLAY) {
             try {
                 av().seekTo(Math.max(0, ms), onSeekCompleted, onSeekCompleted);
-                if (typeof CkastSync !== 'undefined') CkastSync.sendEvent({ type: 'seek', timePos: Math.max(0, ms) / 1000.0, targetTime: Math.max(0, ms) / 1000.0 });
             } catch (e) { onSeekCompleted(); }
         } else {
             onSeekCompleted();
@@ -1297,7 +1296,7 @@ var Player = (function () {
                     index:  k,
                     name:   (s.lang ? '[' + s.lang.toUpperCase() + '] ' : '') + s.name,
                     type:   'HTML5_EXTERNAL',
-                    active: false  // set when activated
+                    active: currentExternalSub === s
                 });
             }
 
@@ -1422,7 +1421,41 @@ var Player = (function () {
         }
     }
 
+    function setPcSubtitleDelay(seconds) {
+        if (typeof seconds !== 'number' || !isFinite(seconds) || Math.abs(seconds) > 60) throw new Error('Subtitle delay must be between -60 and 60 seconds.');
+        var sub = null;
+        for (var i = 0; i < playerSubtitles.length; i++) if (playerSubtitles[i]._pc) sub = playerSubtitles[i];
+        if (!sub || backend === BACKEND_NONE) throw new Error('Send an SRT to the TV first.');
+        sub.delaySeconds = seconds;
+        if (currentExternalSub === sub) {
+            hideSubtitleText();
+            extLastCueIdx = -1;
+            extPoll();
+        }
+        return seconds;
+    }
+    function loadPcSubtitle(name, text) {
+        if (backend === BACKEND_NONE) throw new Error('Open a movie on the TV first.');
+        if (state() !== 'PLAYING' && state() !== 'PAUSED') throw new Error('Wait until the TV movie is ready, then select the SRT again.');
+        if (typeof text !== 'string' || text.length > 2 * 1024 * 1024) throw new Error('Invalid or oversized SRT file.');
+        var cues = parseSrtCues(text).filter(function (cue) {
+            return isFinite(cue.start) && isFinite(cue.end) && cue.end > cue.start && cue.text.trim();
+        });
+        if (!cues.length) throw new Error('No valid subtitle cues found in this SRT.');
+        cues.sort(function (a, b) { return a.start - b.start; });
+        var sub = { name: 'PC: ' + String(name || 'Subtitles.srt'), ext: 'srt', cues: cues, _pc: true };
+        var index = -1;
+        for (var i = 0; i < playerSubtitles.length; i++) if (playerSubtitles[i]._pc) { index = i; break; }
+        if (index < 0) { index = playerSubtitles.length; playerSubtitles.push(sub); }
+        else playerSubtitles[index] = sub;
+        h5Subtitles = playerSubtitles;
+        setSubtitleTrack(backend === BACKEND_AVPLAY ? 'ext:' + index : index);
+        emit('onsubsupdated');
+        return cues.length;
+    }
     function setSubtitleTrack(index) {
+        externalSubToken++;
+        var selection = externalSubToken;
         if (backend === BACKEND_AVPLAY) {
             hideSubtitleText();
             stopExternalSubtitle();
@@ -1451,6 +1484,7 @@ var Player = (function () {
             }
 
             // Embedded subtitle: "embed:<i>" — delegate to AVPlay's own track API
+            currentExternalSub = null;
             avNativeSubsAllowed = true;
             var embedIdx = (typeof index === 'string' && index.indexOf('embed:') === 0)
                 ? parseInt(index.slice(6), 10)
@@ -1461,6 +1495,9 @@ var Player = (function () {
             return;
         }
         if (backend !== BACKEND_HTML5) return;
+        stopExternalSubtitle();
+        currentExternalSub = null;
+        selection = externalSubToken;
 
         var v = h5el();
         // "Off" — disable every existing textTrack
@@ -1474,13 +1511,11 @@ var Player = (function () {
         // Disable any existing tracks then attach the requested one
         if (v.textTracks) for (var j = 0; j < v.textTracks.length; j++) v.textTracks[j].mode = 'disabled';
 
+        if (sub._pc) { currentExternalSub = sub; startExternalSubtitle(sub); return; }
         // Load via Tizen filesystem, convert SRT→VTT if needed, attach as Blob URL <track>
-        if (sub._attached) {
-            sub._track.mode = 'showing';
-            return;
-        }
         loadSubtitleAsVTT(sub, function (err, vttUrl) {
             if (err) { if (typeof Debug !== 'undefined') Debug.error('subtitle load: ' + err.message); return; }
+            if (selection !== externalSubToken || backend !== BACKEND_HTML5) { URL.revokeObjectURL(vttUrl); return; }
             // Remove any previous track element
             var existing = v.querySelectorAll('track');
             for (var i = existing.length - 1; i >= 0; i--) v.removeChild(existing[i]);
@@ -1495,13 +1530,12 @@ var Player = (function () {
 
             // Showing mode must be set after attachment
             setTimeout(function () {
-                if (v.textTracks && v.textTracks.length) {
+                if (selection === externalSubToken && v.textTracks && v.textTracks.length) {
                     v.textTracks[v.textTracks.length - 1].mode = 'showing';
                 }
             }, 100);
 
-            sub._attached = true;
-            sub._track    = v.textTracks[v.textTracks.length - 1];
+
         });
     }
 
@@ -1509,11 +1543,13 @@ var Player = (function () {
      * a WebVTT Blob URL the <track> element can load.  All converters live
      * in this file — no external deps. */
     function loadSubtitleAsVTT(sub, cb) {
+        var token = externalSubToken;
         if (typeof Browser === 'undefined' || !Browser.readSubtitleText) {
             cb(new Error('Browser.readSubtitleText not available'));
             return;
         }
         Browser.readSubtitleText(sub, function (err, text) {
+            if (token !== externalSubToken) return;
             if (err) { cb(err); return; }
             var vtt;
             switch (sub.ext) {
@@ -1705,6 +1741,8 @@ var Player = (function () {
     }
 
     return {
+        setPcSubtitleDelay: setPcSubtitleDelay,
+        loadPcSubtitle:     loadPcSubtitle,
         setListener:        setListener,
         open:               open,
         play:               play,

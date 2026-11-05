@@ -39,6 +39,7 @@ function registerCoreIpc(ipcMain, actions) {
 }
 
 function registerDesktopIpc(ipcMain, services) {
+    registerHandle(ipcMain, 'tv:choose-subtitle', () => services.chooseTvSubtitle());
     registerHandle(ipcMain, 'desktop:get-overview', () => services.getOverview());
     registerHandle(ipcMain, 'setup:install', () => services.installTools());
     registerHandle(ipcMain, 'library:get', () => services.getLibrary());

@@ -7,6 +7,8 @@
 var Settings = (function () {
     var KEY = 'vlctv_settings_v1';
     var defaults = {
+        urlDropCode: '',
+        pcAudioIp: '',
         audioLang:        '',          // '' = auto (use file's default), or ISO code
         subtitleLang:     'off',       // 'off' = no subs, '' = auto-pick first, or ISO code
         repeatMode:       'off',       // 'off' | 'one'
@@ -27,6 +29,7 @@ var Settings = (function () {
             var raw = localStorage.getItem(KEY);
             stored = raw ? JSON.parse(raw) : {};
         } catch (e) { stored = {}; }
+        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) stored = {};
         // Build from defaults so newly-added keys always have a value, even
         // when the stored blob predates them.
         cache = {};

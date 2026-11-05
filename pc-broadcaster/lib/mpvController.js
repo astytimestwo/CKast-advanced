@@ -160,7 +160,15 @@ class MpvController extends EventEmitter {
         await this.command(['set_property', 'speed', 1]);
         this.state.audioTracks = [];
         this.state.selectedAudioTrackId = null;
-        await this.command(['loadfile', normalizedPath, 'replace']);
+        this.state.loaded = false;
+        // loadfile acknowledges the request before MPV finishes opening it.
+        // Subscribe first: a fast file can become ready before the reply arrives.
+        const loading = this.waitForFileLoaded();
+        try {
+            await this.command(['loadfile', normalizedPath, 'replace']);
+            await loading.promise;
+        } finally { loading.cancel(); }
+
 
         this.state.filePath = normalizedPath;
         this.state.loaded = true;
@@ -170,6 +178,30 @@ class MpvController extends EventEmitter {
 
         await this.refreshCoreProperties();
         return this.getStatus();
+    }
+
+    waitForFileLoaded(timeoutMs = 15000) {
+        let timer, listener, cancelled;
+        const cleanup = () => {
+            clearTimeout(timer);
+            this.off('mpv-load-event', listener);
+            this.off('mpv-load-cancel', cancelled);
+        };
+        const promise = new Promise((resolve, reject) => {
+            listener = message => {
+                if (message.event === 'file-loaded') { cleanup(); resolve(); }
+                else if (message.event === 'end-file' && message.reason === 'error') {
+                    cleanup(); reject(new Error('MPV could not load media: ' + (message.file_error || message.reason)));
+                }
+            };
+            cancelled = error => { cleanup(); reject(error); };
+            this.on('mpv-load-event', listener);
+            this.on('mpv-load-cancel', cancelled);
+            timer = setTimeout(() => { cleanup(); reject(new Error('MPV timed out waiting for file-loaded')); }, timeoutMs);
+        });
+        // A load failure can precede the loadfile command response.
+        promise.catch(() => {});
+        return { promise, cancel: cleanup };
     }
 
     async play() {
@@ -210,8 +242,17 @@ class MpvController extends EventEmitter {
         return this.getStatus();
     }
 
+    async setMute(muted) {
+        this.assertProcess();
+        if (typeof muted !== 'boolean') throw new Error('Mute must be a boolean');
+        await this.command(['set_property', 'mute', muted]);
+        this.state.muted = muted;
+        return this.getStatus();
+    }
+
     async setVolume(volume) {
         this.assertProcess();
+        if (!Number.isFinite(Number(volume))) throw new Error('Volume must be a number');
         const nextVolume = clamp(Number(volume), 0, 100);
         await this.command(['set_property', 'volume', nextVolume]);
         this.state.volume = nextVolume;
@@ -475,6 +516,7 @@ class MpvController extends EventEmitter {
             return;
         }
 
+        if (message.event === 'file-loaded' || message.event === 'end-file') this.emit('mpv-load-event', message);
         if (message.event === 'property-change') {
             this.applyPropertyChange(message);
             return;
@@ -488,7 +530,7 @@ class MpvController extends EventEmitter {
             if (message.error === 'success') {
                 pending.resolve(message.data);
             } else {
-                pending.reject(new Error(message.error || 'MPV command failed'));
+                pending.reject(new Error('MPV ' + (pending.command ? pending.command[0] + (pending.command[0] === 'set_property' ? ' ' + pending.command[1] : '') : 'command') + ' failed: ' + (message.error || 'unknown error')));
             }
         }
     }
@@ -548,12 +590,13 @@ class MpvController extends EventEmitter {
                 reject(new Error('MPV command timed out: ' + command[0]));
             }, 5000);
 
-            this.pending.set(requestId, { resolve, reject, timeout });
+            this.pending.set(requestId, { resolve, reject, timeout, command });
             this.socket.write(payload, 'utf8');
         });
     }
 
     rejectPending(error) {
+        this.emit('mpv-load-cancel', error);
         for (const pending of this.pending.values()) {
             clearTimeout(pending.timeout);
             pending.reject(error);

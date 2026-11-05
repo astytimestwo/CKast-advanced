@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('ckast', {
         stop: () => invoke('player:stop')
     },
     tv: {
+        chooseSubtitle: () => invoke('tv:choose-subtitle'),
         startSynced: (options) => invoke('tv:start-synced', options),
         stop: () => invoke('tv:stop'),
         resync: () => invoke('tv:resync'),

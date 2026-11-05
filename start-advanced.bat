@@ -42,6 +42,8 @@ for /f "tokens=2 delims=:" %%i in ('ipconfig ^| findstr /i "IPv4"') do (
 echo.
 echo [*] Enter your Laptop IP in CKast TV app Settings on your TV.
 echo [*] Starting audio server on port 8080...
+echo [*] PC subtitle picker: http://127.0.0.1:8080/subtitles/
+echo [*] Double-click open-subtitles.bat to open the picker anytime.
 echo.
 
 cd /d "%SCRIPT_DIR%pc-broadcaster"

@@ -25,6 +25,7 @@ function createShutdown(options) {
             await safely(() => options.tvSession.sendControl({ type: 'stop', reason: signal }));
             await safely(() => options.desktopCapture.stop());
             await safely(() => options.fileVideo.stop());
+            if (options.closeSync) await safely(() => options.closeSync());
             await safely(() => options.player.stop());
             await safely(() => options.tvSession.close());
             await safely(() => closeHttpServer(options.httpServer));

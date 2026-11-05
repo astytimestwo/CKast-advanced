@@ -565,50 +565,44 @@ const mediaDirs = [
     )
 ];
 
+const { findMatchingMedia } = require('./lib/mediaMatcher');
 function findLocalMatchingFile(targetFileName) {
-    if (!targetFileName) return null;
-    const baseTarget = path.basename(targetFileName).toLowerCase();
-    const nameWithoutExt = path.parse(baseTarget).name;
-
-    for (const dir of mediaDirs) {
-        if (fs.existsSync(dir)) {
-            try {
-                const files = fs.readdirSync(dir);
-                // 1. Exact match (case-insensitive)
-                for (const file of files) {
-                    if (file.toLowerCase() === baseTarget) {
-                        return path.join(dir, file);
-                    }
-                }
-                // 2. Base name match (e.g. movie.mkv matches movie.m4a or movie.aac)
-                for (const file of files) {
-                    if (path.parse(file.toLowerCase()).name === nameWithoutExt) {
-                        return path.join(dir, file);
-                    }
-                }
-            } catch (e) {}
-        }
-    }
-    return null;
+    return findMatchingMedia(mediaDirs, targetFileName);
 }
 
+const { createTvSubtitleRelay } = require('./lib/tvSubtitleRelay');
+const tvSubtitles = createTvSubtitleRelay();
+require('./lib/subtitlePage').registerSubtitlePage(app, tvSubtitles);
+let activeUsbSync = null;
 function handleTvUsbSyncConnection(ws, req) {
     console.log('[CKast Sync] TV USB Video player connected from ' + req.socket.remoteAddress);
 
+    let beforeApply = Promise.resolve();
+    if (activeUsbSync) {
+        activeUsbSync.session.close();
+        beforeApply = activeUsbSync.session.whenIdle();
+        activeUsbSync.socket.close(1000, 'Superseded PC audio connection');
+    }
     const syncSession = createTvUsbSyncSession({
         player,
+        beforeApply,
+        send: (payload) => { if (ws.readyState === 1) ws.send(JSON.stringify(payload)); },
         findLocalMatchingFile,
         mediaDirectory: mediaDirs[0],
         log: (message) => console.log(message),
         reportError
     });
+    activeUsbSync = { socket: ws, session: syncSession };
+    tvSubtitles.attach(ws);
 
     ws.on('message', (message, isBinary) => {
+        if (!isBinary) { try { tvSubtitles.receive(ws, JSON.parse(message.toString('utf8'))); } catch (_) {} }
         syncSession.receive(message, isBinary);
     });
 
     ws.on('close', () => {
         syncSession.close();
+        tvSubtitles.detach(ws);
         console.log('[CKast Sync] TV USB Video player disconnected');
     });
 
@@ -703,6 +697,7 @@ async function getStatus() {
     const status = await player.refreshCoreProperties();
     return {
         player: status,
+        tvSubtitles: tvSubtitles.getStatus(),
         tvVideo: fileVideo.getStatus(),
         tvSyncState: S.tvSyncState,
         sync: {
@@ -761,7 +756,7 @@ async function pause() {
 }
 
 async function seek(options = {}) {
-    const shouldResume = !!options.autoPlay || player.getStatus().paused === false;
+    const shouldResume = typeof options.autoPlay === 'boolean' ? options.autoPlay : player.getStatus().paused === false;
     return seekPlayerAndTv(options.time, shouldResume);
 }
 
@@ -835,6 +830,7 @@ function stopMirror() {
 }
 
 const actions = {
+    sendTvSubtitle: (filePath) => tvSubtitles.sendFile(filePath),
     getStatus,
     openMedia,
     play,
@@ -915,7 +911,7 @@ app.post('/api/player/pause', asyncRoute(async (req, res) => {
 }));
 
 app.post('/api/player/seek', asyncRoute(async (req, res) => {
-    const wasPlaying = !!(req.body && req.body.autoPlay) || player.getStatus().paused === false;
+    const wasPlaying = req.body && typeof req.body.autoPlay === 'boolean' ? req.body.autoPlay : player.getStatus().paused === false;
     const bundle = await seekPlayerAndTv(req.body && req.body.time, wasPlaying);
     res.json({ success: true, ...bundle });
 }));
@@ -1076,6 +1072,7 @@ app.get('/api/player/status', asyncRoute(async (req, res) => {
     res.json({
         success: true,
         player: status,
+        tvSubtitles: tvSubtitles.getStatus(),
         tvVideo: fileVideo.getStatus(),
         tvSyncState: S.tvSyncState,
         sync: {
@@ -1133,6 +1130,15 @@ const shutdown = createShutdown({
     fileVideo,
     player,
     tvSession,
+    closeSync: async () => {
+        tvSubtitles.close();
+        if (activeUsbSync) {
+            activeUsbSync.session.close();
+            activeUsbSync.socket.terminate();
+            await activeUsbSync.session.whenIdle();
+        }
+        for (const socket of wss.clients) socket.terminate();
+    },
     httpServer: server
 });
 

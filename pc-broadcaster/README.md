@@ -80,3 +80,21 @@ If you think the latency is bad, it is. Cause it is optimised for highest qualit
 
 ## Security Note
 This server binds to `0.0.0.0` and accepts websocket connections from any device on your local network. It is entirely unencrypted. **Do not run this server on public or untrusted Wi-Fi networks.**
+
+
+## TV remote volume for PC audio
+
+With the updated `tizen-web-vlc` package connected to `/sync`, TV volume (0–100)
+and mute are mirrored to MPV automatically. This works with `start-advanced.bat`;
+Electron is not required. Windows master volume and other applications are not
+changed. Unmuting retains the current TV volume rather than restoring 100%.
+Volume events are forwarded immediately; mute is also checked every second.
+The latest state is resent after reconnect and applied before a new movie plays.
+
+Update the TV package (including its `tv.audio` manifest privilege) and restart
+the PC server. If the TV audio API is unavailable or an output mode does not
+report volume/mute, the PC level is left unchanged. Mirroring reads the TV state;
+it does not silence TV speakers independently. Physical loudness still depends
+on Windows volume and the connected speakers.
+
+API reference: https://developer.samsung.com/smarttv/develop/api-references/tizen-web-device-api-references/tvaudiocontrol-api.html

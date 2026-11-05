@@ -1,6 +1,7 @@
 const DEFAULT_SEEK_DEBOUNCE_MS = 40;
 const DEFAULT_SEEK_FALLBACK_MS = 750;
 const DEFAULT_OPEN_START_MS = 15;
+const { createPlaybackIntentReceiver } = require('./playbackIntent');
 
 function createTvUsbSyncSession(options = {}) {
     const player = options.player;
@@ -29,6 +30,12 @@ function createTvUsbSyncSession(options = {}) {
     let pendingSeek = null;
     let seekGeneration = 0;
     let closed = false;
+    const intentReceiver = createPlaybackIntentReceiver({
+        player, findLocalMatchingFile, reportError,
+        send: options.send,
+        beforeApply: options.beforeApply
+    });
+    let usesIntents = false;
 
     function enqueue(label, operation) {
         operationQueue = operationQueue
@@ -128,6 +135,7 @@ function createTvUsbSyncSession(options = {}) {
                 await player.open(matchedFile);
                 await setNormalSpeed();
             } else {
+                await player.stop();
                 log('[CKast Sync] TV opened ' + payload.file
                     + ' (Place matching file in ' + mediaDirectory + ' for local PC audio)');
             }
@@ -273,6 +281,16 @@ function createTvUsbSyncSession(options = {}) {
 
     function handleMessage(payload) {
         if (closed || !payload || !payload.type) return;
+        if (payload.type === 'tv_volume') { intentReceiver.receiveVolume(payload.volume); return; }
+        if (payload.intent) {
+            if (intentReceiver.receive(payload.intent)) {
+                usesIntents = true;
+                clearOpenStart();
+                cancelPendingSeek();
+            }
+            return;
+        }
+        if (usesIntents) return; // Unversioned telemetry cannot override versioned intent.
 
         if (payload.type === 'open') handleOpen(payload);
         else if (payload.type === 'play') handlePlay(payload);
@@ -295,6 +313,7 @@ function createTvUsbSyncSession(options = {}) {
 
     function close() {
         closed = true;
+        intentReceiver.close();
         clearOpenStart();
         clearSeekTimers();
         pendingSeek = null;
@@ -309,7 +328,7 @@ function createTvUsbSyncSession(options = {}) {
         }),
         handleMessage,
         receive,
-        whenIdle: () => operationQueue
+        whenIdle: () => Promise.all([operationQueue, intentReceiver.whenIdle()])
     };
 }
 

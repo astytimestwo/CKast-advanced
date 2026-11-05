@@ -36,6 +36,9 @@ function renderStatus(){
     (player.audioTracks||[]).forEach(track=>audio.add(new Option((track.language||'Audio')+(track.title?' · '+track.title:'')+(track.channels?' · '+track.channels+'ch':''),track.id)));
     if(!audio.options.length)audio.add(new Option('Default audio',''));
     audio.value=String(player.selectedAudioTrackId||'');
+    const subtitles=status.tvSubtitles||{};
+    el('send-tv-subtitle').disabled=!subtitles.available||!!state.sendingSubtitle;
+    if(!state.sendingSubtitle)el('tv-subtitle-status').textContent=subtitles.available?'TV movie: '+subtitles.movie:'Open a movie in the TV app and connect PC Audio.';
     const connected=!!(status.tvSession&&status.tvSession.connected);
     el('tv-dot').classList.toggle('connected',connected);
     el('tv-state').textContent=connected?'TV connected':'Waiting for TV';
@@ -57,6 +60,7 @@ el('refresh-library').onclick=async()=>{state.library=await run(()=>api.library.
 el('library-search').oninput=event=>{state.query=event.target.value;renderLibrary()};
 el('install-tools').onclick=async()=>{el('setup-progress-wrap').classList.remove('hidden');try{state.setup=await api.setup.install();state.library=await api.library.get();renderSetup();renderLibrary();toast('Playback tools are ready.')}catch(error){toast(error.message||String(error),true)}};
 el('resume-button').onclick=async()=>{await run(()=>api.resume.restore(),'Session restored, paused where you left it');view('player-view')};
+el('send-tv-subtitle').onclick=async()=>{state.sendingSubtitle=true;el('send-tv-subtitle').disabled=true;el('tv-subtitle-status').textContent='Choose a file, then wait for the TV to confirm…';try{const result=await api.tv.chooseSubtitle();if(!result.canceled)toast(result.name+' loaded on TV ('+result.cueCount+' cues)')}catch(error){toast(error.message||String(error),true)}finally{state.sendingSubtitle=false;renderStatus()}};
 el('close-movie-dialog').onclick=()=>el('movie-dialog').close();el('open-paused').onclick=()=>openSelected(false);el('dialog-synced-play').onclick=()=>openSelected(true);
 el('play-button').onclick=()=>run(()=>api.player.play());el('pause-button').onclick=()=>run(()=>api.player.pause());el('stop-button').onclick=()=>run(()=>api.player.stop(),'Playback stopped');
 el('synced-play-button').onclick=()=>run(()=>api.tv.startSynced({...options(),autoPlay:true}),'Synced playback started');el('resync-button').onclick=()=>run(()=>api.tv.resync(),'TV resynchronized');

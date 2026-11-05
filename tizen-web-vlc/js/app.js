@@ -328,22 +328,7 @@
         updateShuffleButton();       // reflect saved shuffle preference on OSD
         SubtitleStyle.apply();       // push saved subtitle appearance onto the overlay
 
-        if (typeof CkastSync !== 'undefined') {
-            CkastSync.init();
-            var pcConnectBtn = document.getElementById('ckast-pc-connect');
-            if (pcConnectBtn) {
-                pcConnectBtn.addEventListener('click', function () {
-                    var ipInput = document.getElementById('ckast-pc-ip');
-                    var ipVal = (ipInput && ipInput.value ? ipInput.value : '').trim();
-                    if (ipVal) {
-                        CkastSync.setPcIp(ipVal);
-                        UI.toast('Connecting to PC: ' + ipVal);
-                    } else {
-                        UI.toast('Enter PC IP first');
-                    }
-                });
-            }
-        }
+
     }
 
     /* ── Action dispatcher ────────────────────────────────────────── */
@@ -628,7 +613,9 @@
 
     /* ── Common: open a URI in player view ────────────────────────── */
     var openWatchdog = null;
+    var playRequest = 0;
     function playUri(uri, title, opts) {
+        var request = ++playRequest;
         opts = opts || {};
         if (typeof Debug !== 'undefined') Debug.player('playUri uri=' + uri + '  title=' + title);
         // Reset the once-per-file gate so applyLanguagePreferences runs for
@@ -671,6 +658,7 @@
         // is in an idle state before open() and would error with INVALID_STATE.
         // The proper setDisplayRect happens after prepareAsync succeeds.
         setTimeout(function () {
+            if (request !== playRequest || state.view !== 'player' || state.playingUri !== uri) return;
             Player.open(uri, {
                 title:     title,
                 subtitles: opts.subtitles || [],
