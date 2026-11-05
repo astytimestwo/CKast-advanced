@@ -315,7 +315,7 @@ var Player = (function () {
         } else if (backend === BACKEND_HTML5) {
             t = h5el().currentTime || 0;
         }
-        if (currentExternalSub && currentExternalSub._pc) t -= currentExternalSub.delaySeconds || 0;
+        if (currentExternalSub && currentExternalSub._pc) t -= pcSubDelaySeconds;
         // Find the cue whose [start, end) contains t.  Cues are sorted; we
         // binary-ish search by scanning since N is small.
         var idx = -1;
@@ -902,6 +902,8 @@ var Player = (function () {
         h5Subtitles = playerSubtitles;
         stopExternalSubtitle();    // clear any previous file's poller
         currentExternalSub = null;
+        pcSubDelaySeconds = 0;     // PC subtitles are per movie
+        pcAutoSelected = false;
         seekToken++;
         avNativeSubsAllowed = false;   // don't paint AVPlay's stray first-cue at file open
         currentSpeed = 1;          // playback speed is per-file; reset every open
@@ -1181,6 +1183,19 @@ var Player = (function () {
      *               newer chromium dropped it; Tizen 5.0 is the right vintage).
      *   - subtitle: the sibling subtitle files passed in opts.subtitles, plus
      *               any embedded textTracks the video exposes. */
+    /* Language of a native AVPlay subtitle track as 'en' / 'hi' / other
+     * code, or '' when unknown.  Only trust a JSON language field or an
+     * extra_info that is itself a bare code: parseAvExtraInfo's guess from
+     * free text can pick up codec names like "srt". */
+    function nativeSubtitleLang(rawExtra, parsed) {
+        var raw = String(rawExtra || '').trim();
+        var lang = '';
+        if (raw.charAt(0) === '{') lang = parsed.lang || '';
+        else if (/^[a-z]{2,3}$/i.test(raw)) lang = raw;
+        lang = pcLang(String(lang).split(/[-_]/)[0]);
+        if (lang === 'und' || lang === 'unk' || lang === 'mis') return '';
+        return lang;
+    }
     function getTracks() {
         var out = { audio: [], subtitle: [{ index: -1, name: 'Off', off: true, active: false }] };
 
@@ -1190,11 +1205,13 @@ var Player = (function () {
             // file too large, etc.).  When we DID extract working SRTs,
             // suppress the native (broken-on-Tizen-5.0) entries so the
             // user doesn't see duplicates where only one actually works.
+            // PC tracks from the laptop replace the native list entirely:
+            // only one native track ever worked, and files carry ~40 of them.
             var hasExtracted = false;
             for (var ei = 0; ei < playerSubtitles.length; ei++) {
                 if (playerSubtitles[ei]._extracted) { hasExtracted = true; break; }
             }
-            var showEmbed = !hasExtracted;
+            var showEmbed = !hasExtracted && !hasPcSubtitles();
 
             /* Pull the currently-selected track indices so we can mark
              * the matching menu entries as active.  AVPlay returns either
@@ -1233,6 +1250,9 @@ var Player = (function () {
                             active: (t.index === activeAudioIdx)
                         });
                     } else if ((t.type === 'TEXT' || t.type === 'SUBTITLE') && showEmbed) {
+                        // English/Hindi only; keep tracks of unknown language.
+                        var nativeLang = nativeSubtitleLang(t.extra_info, parsed);
+                        if (nativeLang && nativeLang !== 'en' && nativeLang !== 'hi') continue;
                         out.subtitle.push({
                             index:  'embed:' + t.index,
                             name:   '(embedded) ' + (parsed.label || ('Subtitle ' + t.index)),
@@ -1252,7 +1272,7 @@ var Player = (function () {
             // so the user can tell where they came from.
             for (var k = 0; k < playerSubtitles.length; k++) {
                 var s = playerSubtitles[k];
-                var label = (s.lang ? '[' + s.lang.toUpperCase() + '] ' : '') + s.name;
+                var label = (s.lang && !s._pc ? '[' + s.lang.toUpperCase() + '] ' : '') + s.name;
                 out.subtitle.push({
                     index:  'ext:' + k,
                     name:   label,
@@ -1294,7 +1314,8 @@ var Player = (function () {
                 var s = h5Subtitles[k];
                 out.subtitle.push({
                     index:  k,
-                    name:   (s.lang ? '[' + s.lang.toUpperCase() + '] ' : '') + s.name,
+                    name:   (s.lang && !s._pc ? '[' + s.lang.toUpperCase() + '] ' : '') + s.name,
+                    lang:   s.lang || '',
                     type:   'HTML5_EXTERNAL',
                     active: currentExternalSub === s
                 });
@@ -1421,20 +1442,50 @@ var Player = (function () {
         }
     }
 
+    /* ── PC subtitles (sent by the laptop over /sync) ──────────────────
+     * One entry per key: the laptop sends its English/Hindi tracks with
+     * stable keys ('emb:5', 'side:…'); a manual send from the PC page uses
+     * 'manual'.  Re-sending a key replaces that entry in place.  The delay
+     * is shared by every PC track and resets with the movie. */
+    var pcSubDelaySeconds = 0;
+    var pcAutoSelected = false;   // one automatic pick per movie, never again
+    function pcLang(code) {
+        var c = String(code || '').toLowerCase();
+        if (c === 'eng' || c === 'english') return 'en';
+        if (c === 'hin' || c === 'hindi') return 'hi';
+        return c;
+    }
+    function hasPcSubtitles() {
+        for (var i = 0; i < playerSubtitles.length; i++) if (playerSubtitles[i]._pc) return true;
+        return false;
+    }
+    /* Automatic pick for a track the TV was not told to show: follow the
+     * TV's preferred subtitle language, and never replace a PC/external
+     * track that is already showing (the user's or the preference's pick). */
+    function shouldAutoSelectPc(sub) {
+        if (pcAutoSelected || currentExternalSub) return false;
+        if (typeof Settings === 'undefined') return false;
+        var pref = Settings.get('subtitleLang');
+        if (pref === 'off') return false;
+        if (!pref) return true;
+        return !!sub.lang && pcLang(sub.lang) === pcLang(pref);
+    }
     function setPcSubtitleDelay(seconds) {
         if (typeof seconds !== 'number' || !isFinite(seconds) || Math.abs(seconds) > 60) throw new Error('Subtitle delay must be between -60 and 60 seconds.');
-        var sub = null;
-        for (var i = 0; i < playerSubtitles.length; i++) if (playerSubtitles[i]._pc) sub = playerSubtitles[i];
-        if (!sub || backend === BACKEND_NONE) throw new Error('Send an SRT to the TV first.');
-        sub.delaySeconds = seconds;
-        if (currentExternalSub === sub) {
+        if (!hasPcSubtitles() || backend === BACKEND_NONE) throw new Error('Send an SRT to the TV first.');
+        pcSubDelaySeconds = seconds;
+        if (currentExternalSub && currentExternalSub._pc) {
             hideSubtitleText();
             extLastCueIdx = -1;
             extPoll();
         }
         return seconds;
     }
-    function loadPcSubtitle(name, text) {
+    function loadPcSubtitle(name, text, opts) {
+        opts = opts || {};
+        var legacy = opts.key === undefined || opts.key === null || opts.key === '';
+        var key = legacy ? 'manual' : String(opts.key);
+        var select = legacy || opts.select === true;
         if (backend === BACKEND_NONE) throw new Error('Open a movie on the TV first.');
         if (state() !== 'PLAYING' && state() !== 'PAUSED') throw new Error('Wait until the TV movie is ready, then select the SRT again.');
         if (typeof text !== 'string' || text.length > 2 * 1024 * 1024) throw new Error('Invalid or oversized SRT file.');
@@ -1443,13 +1494,23 @@ var Player = (function () {
         });
         if (!cues.length) throw new Error('No valid subtitle cues found in this SRT.');
         cues.sort(function (a, b) { return a.start - b.start; });
-        var sub = { name: 'PC: ' + String(name || 'Subtitles.srt'), ext: 'srt', cues: cues, _pc: true };
+        var sub = {
+            name: opts.label ? String(opts.label) : 'PC: ' + String(name || 'Subtitles.srt'),
+            lang: opts.lang ? String(opts.lang) : '',
+            ext: 'srt', cues: cues, _pc: true, _pcKey: key
+        };
         var index = -1;
-        for (var i = 0; i < playerSubtitles.length; i++) if (playerSubtitles[i]._pc) { index = i; break; }
+        for (var i = 0; i < playerSubtitles.length; i++) {
+            if (playerSubtitles[i]._pc && playerSubtitles[i]._pcKey === key) { index = i; break; }
+        }
+        var wasShowing = index >= 0 && currentExternalSub === playerSubtitles[index];
         if (index < 0) { index = playerSubtitles.length; playerSubtitles.push(sub); }
         else playerSubtitles[index] = sub;
         h5Subtitles = playerSubtitles;
-        setSubtitleTrack(backend === BACKEND_AVPLAY ? 'ext:' + index : index);
+        if (select) pcSubDelaySeconds = 0;   // a manual send starts untimed, as the PC page expects
+        var show = select || wasShowing;
+        if (!show && shouldAutoSelectPc(sub)) { show = true; pcAutoSelected = true; }
+        if (show) setSubtitleTrack(backend === BACKEND_AVPLAY ? 'ext:' + index : index);
         emit('onsubsupdated');
         return cues.length;
     }

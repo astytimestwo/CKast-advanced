@@ -9,6 +9,17 @@ var CkastSync = (function () {
     var lastSubtitleAck = null;
     var revision = 0, intent = null, acknowledged = -1, opening = false;
     var volumeSnapshot = null, volumeRevision = 0;
+    /* Self-healing link: the laptop sends a heartbeat every 2 s, so silence means
+     * the socket is dead. If the saved laptop IP stops answering, the TV's /24 is
+     * scanned for GET :8080/ckast/hello. */
+    var RETRY_MS = 3000, CONNECT_TIMEOUT_MS = 5000, DEAD_AFTER_MS = 7000;
+    var SCAN_INTERVAL_MS = 30000, PROBE_TIMEOUT_MS = 1200, SCAN_PARALLEL = 28;
+    var connectTimer = null, attemptStartedAt = 0, lastMessageAt = 0, failures = 0;
+    var scanning = false, scanId = 0, lastScanAt = null, scanRequests = [];
+    var everConnected = false, dropNotified = false;
+    function notify(message) {
+        try { if (typeof UI !== 'undefined' && UI && UI.toast) UI.toast(message); } catch (_) {}
+    }
     function mirrorVolume() {
         try {
             if (typeof tizen === 'undefined' || !tizen.tvaudiocontrol) return;
@@ -51,38 +62,233 @@ var CkastSync = (function () {
             armRetry();
         }, 1000);
     }
-    function scheduleReconnect() {
-        clearTimeout(reconnectTimer);
-        if (!getSavedIp()) return;
-        reconnectTimer = setTimeout(function () { connect(getSavedIp()); }, 3000);
+    function validIp(ip) {
+        var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip || '').trim());
+        if (!m) return false;
+        for (var i = 1; i <= 4; i++) if (+m[i] > 255) return false;
+        return m[1] !== '0' && m[1] !== '127';
     }
-    function connect(ip) {
-        ip = String(ip === undefined ? getSavedIp() : ip).trim();
+    function subnetOf(ip) {
+        return validIp(ip) ? String(ip).trim().replace(/\d+$/, '') : '';
+    }
+    function saveIp(ip) {
+        try { localStorage.setItem(STORAGE_KEY, ip); } catch (_) {}
+        try {
+            var input = document.getElementById('ckast-pc-ip');
+            if (input) input.value = ip;
+        } catch (_) {}
+    }
+    function canScan() {
+        return typeof XMLHttpRequest !== 'undefined' && !scanning &&
+            (lastScanAt === null || Date.now() - lastScanAt >= SCAN_INTERVAL_MS);
+    }
+    function wantsScan() { return (!getSavedIp() || failures >= 2) && canScan(); }
+    /* Plans the next way back to the laptop while disconnected: a subnet scan when
+     * allowed and needed, otherwise another try of the saved IP. */
+    function nextAttempt(delay) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
+        if (connected || ws || scanning) return;
+        if (wantsScan()) { startScan(); return; }
+        if (!getSavedIp() && typeof XMLHttpRequest === 'undefined') { setStatus('PC Audio: No IP set'); return; }
+        reconnectTimer = setTimeout(function () {
+            reconnectTimer = null;
+            if (connected || ws || scanning) return;
+            if (wantsScan()) startScan();
+            else if (getSavedIp()) connect(getSavedIp(), true);
+            else nextAttempt(RETRY_MS);
+        }, delay);
+    }
+    function attemptFailed(ip) {
+        failures++;
+        setStatus('PC Audio: Cannot reach ' + (ip || 'laptop') + ' — retrying...');
+        // Attempts start every RETRY_MS, or right after a slow (timed-out) attempt.
+        nextAttempt(Math.max(0, RETRY_MS - (Date.now() - attemptStartedAt)));
+    }
+    function connectionLost(reason) {
+        failures = 0;
+        if (!dropNotified) { dropNotified = true; notify('Laptop audio lost — reconnecting…'); }
+        setStatus('PC Audio: ' + reason + ' — reconnecting...');
+        var ip = getSavedIp();
+        if (ip) connect(ip, true); else nextAttempt(0);
+    }
+    function supervise() {
+        if (connected && ws && Date.now() - lastMessageAt > DEAD_AFTER_MS) {
+            var dead = ws;
+            ws = null;
+            connected = false;
+            try { dead.close(); } catch (_) {}
+            connectionLost('No reply from laptop');
+        } else if (!connected && !ws && !scanning && !reconnectTimer) {
+            nextAttempt(RETRY_MS); // Safety net: never sit disconnected with nothing pending.
+        }
+    }
+    function findTvIp(callback) {
+        var done = false, guard = null;
+        function finish(ip) {
+            if (done) return;
+            done = true;
+            clearTimeout(guard);
+            callback(validIp(ip) ? String(ip).trim() : '');
+        }
+        try {
+            if (typeof webapis !== 'undefined' && webapis.network && typeof webapis.network.getIp === 'function') {
+                var ip = webapis.network.getIp();
+                if (validIp(ip)) { finish(ip); return; }
+            }
+        } catch (_) {}
+        if (typeof tizen === 'undefined' || !tizen.systeminfo || typeof tizen.systeminfo.getPropertyValue !== 'function') { finish(''); return; }
+        guard = setTimeout(function () { finish(''); }, 2000);
+        function read(properties) {
+            if (done) return;
+            if (!properties.length) { finish(''); return; }
+            var next = function () { read(properties.slice(1)); };
+            try {
+                tizen.systeminfo.getPropertyValue(properties[0], function (info) {
+                    if (info && validIp(info.ipAddress)) finish(info.ipAddress); else next();
+                }, next);
+            } catch (_) { next(); }
+        }
+        read(['WIFI_NETWORK', 'ETHERNET_NETWORK']);
+    }
+    function cancelScan() {
+        scanId++;
+        scanning = false;
+        var pending = scanRequests;
+        scanRequests = [];
+        for (var i = 0; i < pending.length; i++) { try { pending[i].abort(); } catch (_) {} }
+    }
+    function scanFinished(id, ip) {
+        if (!scanning || id !== scanId) return;
+        cancelScan();
+        if (ip) {
+            saveIp(ip);
+            failures = 0;
+            connect(ip, true);
+        } else {
+            setStatus('PC Audio: Laptop not found — is CKast running on the laptop?');
+            nextAttempt(RETRY_MS);
+        }
+    }
+    function runProbes(id, candidates) {
+        var next = 0, active = 0;
+        function launch() {
+            while (id === scanId && active < SCAN_PARALLEL && next < candidates.length) probe(candidates[next++]);
+            if (id === scanId && active === 0 && next >= candidates.length) scanFinished(id, null);
+        }
+        function probe(ip) {
+            var xhr, settled = false, timer = null;
+            active++;
+            function done(found) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                for (var i = 0; i < scanRequests.length; i++) if (scanRequests[i] === xhr) { scanRequests.splice(i, 1); break; }
+                active--;
+                if (id !== scanId) return;
+                if (found) scanFinished(id, ip); else launch();
+            }
+            try {
+                xhr = new XMLHttpRequest();
+                xhr.open('GET', 'http://' + ip + ':8080/ckast/hello', true);
+                xhr.timeout = PROBE_TIMEOUT_MS;
+                xhr.onreadystatechange = function () {
+                    if (xhr.readyState !== 4) return;
+                    var ok = false;
+                    if (xhr.status === 200) { try { ok = JSON.parse(xhr.responseText).app === 'ckast'; } catch (_) {} }
+                    done(ok);
+                };
+                xhr.ontimeout = xhr.onerror = xhr.onabort = function () { done(false); };
+                scanRequests.push(xhr);
+                xhr.send();
+            } catch (_) { done(false); return; }
+            // Backstop for platforms that ignore xhr.timeout.
+            if (!settled) timer = setTimeout(function () { try { xhr.abort(); } catch (_) {} done(false); }, PROBE_TIMEOUT_MS + 300);
+        }
+        launch();
+    }
+    function startScan() {
+        if (scanning || connected || ws || typeof XMLHttpRequest === 'undefined') return;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        scanning = true;
+        lastScanAt = Date.now();
+        var id = ++scanId;
+        setStatus('PC Audio: Searching for laptop...');
+        findTvIp(function (tvIp) {
+            if (id !== scanId) return;
+            var saved = getSavedIp();
+            var subnet = subnetOf(tvIp) || subnetOf(saved);
+            var candidates = saved ? [saved] : [];
+            if (subnet) {
+                for (var host = 1; host <= 254; host++) {
+                    var candidate = subnet + host;
+                    if (candidate !== tvIp && candidate !== saved) candidates.push(candidate);
+                }
+                setStatus('PC Audio: Searching for laptop on ' + subnet + 'x...');
+            }
+            if (!candidates.length) { scanFinished(id, null); return; }
+            runProbes(id, candidates);
+        });
+    }
+    function connect(ip, automatic) {
+        ip = String(ip === undefined ? getSavedIp() : ip).trim();
+        if (!automatic) { failures = 0; cancelScan(); }
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        clearTimeout(connectTimer);
+        connectTimer = null;
         var old = ws;
         ws = null;
         connected = false;
         if (old) { try { old.close(); } catch (_) {} }
-        if (!ip) { setStatus('PC Audio: No IP set'); return; }
+        if (!ip) { setStatus('PC Audio: No IP set'); if (!automatic) nextAttempt(0); return; }
         setStatus('PC Audio: Connecting to ' + ip + '...');
-        var socket;
+        attemptStartedAt = Date.now();
+        var socket, opened = false;
         try { socket = new WebSocket('ws://' + ip + ':8080/sync'); }
-        catch (_) { scheduleReconnect(); return; }
+        catch (_) { attemptFailed(ip); return; }
         ws = socket;
+        connectTimer = setTimeout(function () {
+            connectTimer = null;
+            if (ws !== socket || opened) return;
+            ws = null;
+            try { socket.close(); } catch (_) {}
+            attemptFailed(ip);
+        }, CONNECT_TIMEOUT_MS);
+        function ended() {
+            ws = null;
+            connected = false;
+            clearTimeout(connectTimer);
+            connectTimer = null;
+            if (opened) connectionLost('Connection lost'); else attemptFailed(ip);
+        }
         socket.onopen = function () {
             if (ws !== socket) return;
+            clearTimeout(connectTimer);
+            connectTimer = null;
+            opened = true;
             connected = true;
+            failures = 0;
+            lastMessageAt = Date.now();
             acknowledged = -1;
             mirrorVolume();
             setStatus('PC Audio: Connected' + (intent ? ' — synchronizing...' : ''));
+            if (!everConnected) notify('Connected to laptop audio');
+            else if (dropNotified) notify('Laptop audio back');
+            everConnected = true;
+            dropNotified = false;
+            // Lets the laptop send its English/Hindi tracks without selecting them.
+            transmit({ type: 'client_info', features: ['pc-subtitle-tracks'] });
             if (intent) transmit({ type: 'playback_intent', intent: intent });
             armRetry();
         };
         socket.onmessage = function (event) {
             if (ws !== socket) return;
+            lastMessageAt = Date.now(); // Any message, heartbeat or not, proves the link is alive.
             var message;
             try { message = JSON.parse(event.data); } catch (_) { return; }
+            if (!message || message.type === 'heartbeat') return;
             if (message.type === 'subtitle_load' || message.type === 'subtitle_delay') {
                 if (!intent || message.clientId !== clientId || message.mediaId !== intent.mediaId || intent.state === 'stopped') {
                     transmit({ type: 'subtitle_ack', id: message.id, error: 'The TV movie has changed. Select the SRT again.' });
@@ -92,7 +298,8 @@ var CkastSync = (function () {
                 var ack = { type: 'subtitle_ack', id: message.id };
                 try {
                     if (message.type === 'subtitle_delay') ack.delaySeconds = Player.setPcSubtitleDelay(message.delaySeconds);
-                    else ack.cueCount = Player.loadPcSubtitle(message.name, message.text);
+                    else ack.cueCount = Player.loadPcSubtitle(message.name, message.text,
+                        { key: message.key, lang: message.lang, label: message.label, select: message.select });
                 }
                 catch (err) { ack.error = err.message || String(err); }
                 lastSubtitleAck = ack;
@@ -111,16 +318,12 @@ var CkastSync = (function () {
         };
         socket.onclose = function () {
             if (ws !== socket) return;
-            ws = null;
-            connected = false;
-            setStatus('PC Audio: Disconnected — retrying...');
-            scheduleReconnect();
+            ended();
         };
         socket.onerror = function () {
             if (ws !== socket) return;
-            connected = false;
             setStatus('PC Audio: Connection error');
-            try { socket.close(); } catch (_) { scheduleReconnect(); }
+            try { socket.close(); } catch (_) { ended(); }
         };
     }
     function sendEvent(payload) {
@@ -168,7 +371,14 @@ var CkastSync = (function () {
         return sent;
     }
     return {
-        init: function () { if (initialized) return; initialized = true; watchVolume(); connect(getSavedIp()); },
+        init: function () {
+            if (initialized) return;
+            initialized = true;
+            // Before watchVolume: one-second liveness check and reconnect safety net.
+            if (typeof setInterval === 'function') setInterval(supervise, 1000);
+            watchVolume();
+            connect(getSavedIp());
+        },
         getSavedIp: getSavedIp,
         setPcIp: function (ip) {
             var clean = String(ip || '').trim();

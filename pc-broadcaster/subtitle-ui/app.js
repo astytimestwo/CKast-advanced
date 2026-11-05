@@ -14,6 +14,7 @@ async function poll() {
         if (!busy) delayStatus.textContent = 'Confirmed delay: ' + (status.delaySeconds || 0) + ' s';
         document.getElementById('connection').textContent = available ? 'TV connected · Ready for subtitles' : status.connected ? 'TV connected · Open a movie on the TV' : 'Waiting for TV · Connect PC Audio in the TV settings';
         document.getElementById('movie').textContent = status.movie || '';
+        document.getElementById('auto-subs').textContent = describeAuto(status.autoSubtitles);
     } catch (_) {
         available = false;
         document.getElementById('connection').textContent = 'Server unavailable · Start start-advanced.bat';
@@ -21,6 +22,14 @@ async function poll() {
     }
     updateButton();
     setTimeout(poll, 1500);
+}
+const TRACK_STATES = { queued: 'waiting', sending: 'sending', waiting: 'TV not ready, retrying', loaded: 'on TV', failed: 'failed' };
+function describeAuto(auto) {
+    if (!auto || auto.state === 'idle') return '';
+    if (auto.state === 'collecting') return 'Finding English/Hindi subtitles on this PC. The first time for a movie can take a minute.';
+    if (auto.state === 'failed') return 'Could not read subtitles on this PC: ' + (auto.error || 'unknown error');
+    if (!auto.tracks.length) return 'No English or Hindi subtitles found on this PC for this movie.';
+    return 'In the TV subtitle menu: ' + auto.tracks.map(track => track.label + ' (' + (TRACK_STATES[track.state] || track.state) + ')').join(', ');
 }
 file.addEventListener('change', () => { result.textContent = ''; updateButton(); });
 document.getElementById('form').addEventListener('submit', async event => {

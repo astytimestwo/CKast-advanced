@@ -338,6 +338,7 @@
             case 'open-url':           UI.showView('view-url'); state.view = 'url'; break;
             case 'browse-usb':         openBrowserAtRoot(); break;
             case 'browse-smb':         SMB.openBrowser(); break;
+            case 'browse-laptop':      Laptop.openBrowser(); break;
             case 'browse-recent':      openRecent(); break;
             case 'open-settings':      openSettings(); break;
             case 'open-current-url': {
@@ -787,6 +788,11 @@
             if (typeof Debug !== 'undefined') Debug.view('browse (return)');
             UI.showView('view-browse'); state.view = 'browse'; state.browseAtRoot = false;
             listInto(state.originDir);
+        } else if (state.origin === 'laptop' && typeof Laptop !== 'undefined' && Laptop.reopen) {
+            if (typeof Debug !== 'undefined') Debug.view('laptop (return)');
+            // Not 'player': arrows must move through the list, not scrub.
+            state.view = 'laptop';
+            Laptop.reopen();
         } else if (state.origin === 'recent') {
             if (typeof Debug !== 'undefined') Debug.view('recent (return)');
             openRecent();
@@ -837,8 +843,18 @@
      * duration-relative jumps (1–2 % of the file), so crossing a 3-hour
      * movie takes seconds while a couple of taps still nudge by 10 s.
      * BACK cancels a scrub without seeking.  Files with no known duration
-     * (live streams) keep the old immediate fixed-step seek. */
-    var scrub = { active: false, waiting: false, pos: 0, dir: 0, steps: 0, timer: null, commitAt: 0 };
+     * (live streams) keep the old immediate fixed-step seek.
+     *
+     * Steps are RELATIVE: a scrub session accumulates a signed offset
+     * (scrub.offset) and the target is fixed only at commit time, as
+     * base + offset, where base is the playhead then (or the target of a
+     * still-settling earlier seek).  Fixing an absolute target at press
+     * time made one press jump ~9.4 s, because the video keeps playing
+     * through the SCRUB_COMMIT_MS quiet period.
+     * scrub.pos is the committed seek target (settle checks compare
+     * against it); scrub.edge pins a preview that hit 0 / the end. */
+    var scrub = { active: false, waiting: false, pos: 0, offset: 0, edge: 0,
+                  dir: 0, steps: 0, timer: null, commitAt: 0 };
     var SCRUB_COMMIT_MS = 600;   // quiet time before the preview position is seeked
     // AVPlay's seekTo is asynchronous: getCurrentTime() keeps reporting the
     // PRE-seek playhead until the pipeline flushes — seconds, on SMB/network
@@ -860,6 +876,31 @@
         return Math.max(baseMs, ms);
     }
 
+    /* Where relative steps start from: the target of a committed seek that
+     * is still settling (currentTime() is stale, pre-seek, until AVPlay
+     * flushes), else the live playhead. */
+    function scrubBase() {
+        return scrub.waiting ? scrub.pos : (Player.currentTime() || lastProgress.time);
+    }
+
+    /* Pure step math.  Adds stepMs to offsetMs and clamps base + offset to
+     * [0, dur - 1000].  A clamped result is pinned to that edge (edge -1 /
+     * +1) so the commit lands exactly there even though base moves on. */
+    function scrubAdvance(baseMs, offsetMs, stepMs, durMs) {
+        var max = Math.max(0, durMs - 1000);
+        var t = baseMs + offsetMs + stepMs;
+        if (t <= 0)   return { offset: -baseMs,      edge: -1 };
+        if (t >= max) return { offset: max - baseMs, edge: +1 };
+        return { offset: offsetMs + stepMs, edge: 0 };
+    }
+
+    function scrubTarget(baseMs, offsetMs, edge, durMs) {
+        var max = Math.max(0, durMs - 1000);
+        if (edge < 0) return 0;
+        if (edge > 0) return max;
+        return Math.max(0, Math.min(max, baseMs + offsetMs));
+    }
+
     function scrubStep(dir, baseMs) {
         var dur = Player.duration() || lastProgress.duration;
         if (!dur || dur <= 0) {              // duration unknown → seek directly
@@ -869,19 +910,20 @@
         }
         if (!scrub.active) {
             scrub.active = true;
-            // If a committed seek is still in flight, currentTime() is stale
-            // (pre-seek) — continue from the target we already committed to.
-            if (!scrub.waiting)
-                scrub.pos = Player.currentTime() || lastProgress.time;
+            scrub.offset = 0;
+            scrub.edge   = 0;
             scrub.dir    = 0;
             scrub.steps  = 0;
         }
         if (dir !== scrub.dir) { scrub.dir = dir; scrub.steps = 0; }
         scrub.steps++;
-        scrub.pos = Math.max(0, Math.min(dur - 1000,
-                        scrub.pos + dir * scrubStepSize(scrub.steps, dur, baseMs)));
-        updateProgress(scrub.pos, dur);
-        updateScrubUI(true, scrub.pos);
+        var base = scrubBase();
+        var next = scrubAdvance(base, scrub.offset,
+                                dir * scrubStepSize(scrub.steps, dur, baseMs), dur);
+        scrub.offset = next.offset;
+        scrub.edge   = next.edge;
+        updateProgress(scrubTarget(base, scrub.offset, scrub.edge, dur), dur);
+        updateScrubUI(true, scrub.offset);
         // Pin the OSD while scrubbing; the hide timer restarts on commit.
         showOSD(true);
         clearTimeout(osdHideTimer);
@@ -892,9 +934,13 @@
     function commitScrub() {
         if (!scrub.active) return;
         clearTimeout(scrub.timer);
+        var dur = Player.duration() || lastProgress.duration;
+        var target = scrubTarget(scrubBase(), scrub.offset, scrub.edge, dur);
         scrub.active = false;
         scrub.steps  = 0;
-        scrubSeekTo(scrub.pos);
+        scrub.offset = 0;
+        scrub.edge   = 0;
+        scrubSeekTo(target);
         updateScrubUI(false);
         flashOSD();
     }
@@ -925,6 +971,8 @@
         clearTimeout(scrub.timer);
         scrub.active = false;
         scrub.steps  = 0;
+        scrub.offset = 0;
+        scrub.edge   = 0;
         updateScrubUI(false);
         if (restoreBar) {
             // A still-settling earlier commit means the bar should show its
@@ -944,13 +992,18 @@
         scrub.commitAt = 0;
     }
 
-    function updateScrubUI(on, posMs) {
+    // The delta label is the scrub offset itself, so one press reads
+    // exactly "+00:10" whatever the progress-sample timing.
+    function scrubDeltaLabel(offsetMs) {
+        return (offsetMs < 0 ? '−' : '+') + fmtTime(Math.abs(offsetMs));
+    }
+
+    function updateScrubUI(on, offsetMs) {
         document.getElementById('progress-fill').classList.toggle('scrubbing', !!on);
         var delta = document.getElementById('time-scrub-delta');
         if (!delta) return;
         if (!on) { delta.classList.add('hidden'); return; }
-        var d = posMs - lastProgress.time;
-        delta.textContent = (d < 0 ? '−' : '+') + fmtTime(Math.abs(d));
+        delta.textContent = scrubDeltaLabel(offsetMs);
         delta.classList.remove('hidden');
     }
 

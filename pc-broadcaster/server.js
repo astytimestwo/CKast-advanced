@@ -27,7 +27,7 @@ const {
     chooseAudioFollowAction,
     resolveFileStartTime
 } = require('./lib/fileSync');
-const { DEFAULT_LIBRARY_ROOT } = require('./lib/appPaths');
+const { DEFAULT_LIBRARY_ROOT, createAppPaths } = require('./lib/appPaths');
 const { createTvUsbSyncSession } = require('./lib/tvUsbSyncSession');
 
 const app = express();
@@ -570,9 +570,36 @@ function findLocalMatchingFile(targetFileName) {
     return findMatchingMedia(mediaDirs, targetFileName);
 }
 
+// The TV's "Laptop" source: browse the library and stream files with their
+// audio hidden, so the TV shows the picture while MPV plays the sound.
+require('./lib/laptopLibrary').registerLaptopLibrary(app, {
+    root: mediaDirs[0],
+    log: (message) => console.log(message),
+    reportError
+});
+
 const { createTvSubtitleRelay } = require('./lib/tvSubtitleRelay');
-const tvSubtitles = createTvSubtitleRelay();
+// English/Hindi subtitles from the movie (or SRTs downloaded next to it) go to
+// the TV's subtitle menu automatically whenever the TV opens a movie.
+const { createLaptopSubtitles } = require('./lib/laptopSubtitles');
+const laptopSubtitles = createLaptopSubtitles({
+    findLocalMatchingFile,
+    mediaRoots: mediaDirs,
+    cacheDir: path.join(createAppPaths().runtimeDir, 'subtitle-cache'),
+    ffmpegPath: resolveFfmpegPath(),
+    ffprobePath: resolveFfprobePath(),
+    log: (message) => console.log(message),
+    reportError
+});
+const tvSubtitles = createTvSubtitleRelay({
+    autoTracks: (file) => laptopSubtitles.collect(file),
+    log: (message) => console.log(message)
+});
 require('./lib/subtitlePage').registerSubtitlePage(app, tvSubtitles);
+// The TV scans its subnet for /ckast/hello, and the heartbeat lets both
+// sides notice a dead /sync link within seconds.
+const { registerDiscovery, startSyncHeartbeat } = require('./lib/syncLink');
+registerDiscovery(app);
 let activeUsbSync = null;
 function handleTvUsbSyncConnection(ws, req) {
     console.log('[CKast Sync] TV USB Video player connected from ' + req.socket.remoteAddress);
@@ -594,6 +621,7 @@ function handleTvUsbSyncConnection(ws, req) {
     });
     activeUsbSync = { socket: ws, session: syncSession };
     tvSubtitles.attach(ws);
+    startSyncHeartbeat(ws); // stops itself when the socket closes
 
     ws.on('message', (message, isBinary) => {
         if (!isBinary) { try { tvSubtitles.receive(ws, JSON.parse(message.toString('utf8'))); } catch (_) {} }
@@ -1175,11 +1203,33 @@ function startNetworkServer(port = PORT, host = '0.0.0.0') {
     });
 }
 
+// Extract library subtitles ahead of time, one movie at a time, so the first
+// play of a large file doesn't wait ~30 s while ffmpeg reads it. Cached.
+async function warmLaptopSubtitles() {
+    const names = [];
+    const visit = (directory) => {
+        let entries;
+        try { entries = fs.readdirSync(directory, { withFileTypes: true }); } catch (_) { return; }
+        for (const entry of entries) {
+            if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+            const target = path.join(directory, entry.name);
+            if (entry.isDirectory()) visit(target);
+            else if (entry.isFile() && /\.(mkv|webm|mp4|m4v|mov)$/i.test(entry.name)) names.push(entry.name);
+        }
+    };
+    mediaDirs.forEach(visit);
+    for (const name of names) {
+        try { await laptopSubtitles.collect(name); }
+        catch (err) { reportError('subtitle_warmup_failed', err); }
+    }
+}
+
 if (require.main === module) {
     process.once('SIGINT', () => handleShutdownSignal('SIGINT'));
     process.once('SIGTERM', () => handleShutdownSignal('SIGTERM'));
     startNetworkServer().then(() => {
         console.log(`\nCKast TV service running on port ${PORT}`);
+        warmLaptopSubtitles().catch((err) => reportError('subtitle_warmup_failed', err));
     }).catch((err) => {
         reportError('server_start_failed', err);
         process.exitCode = 1;

@@ -50,7 +50,7 @@ runSuite('Syntax Validation (node -c)', () => {
     }
 
     console.log(`Found ${jsFiles.length} JavaScript files to validate.`);
-    assert.strictEqual(jsFiles.length, 15, `Expected 15 JS files (14 in js/, 1 in service/), found ${jsFiles.length}`);
+    assert.strictEqual(jsFiles.length, 16, `Expected 16 JS files (15 in js/, 1 in service/), found ${jsFiles.length}`);
 
     for (const file of jsFiles) {
         const relPath = path.relative(rootDir, file);
@@ -146,7 +146,7 @@ runSuite('Static Reject Scope Audit', () => {
         .filter(f => f.endsWith('.js'))
         .map(f => path.join(jsDir, f));
 
-    assert.strictEqual(jsFiles.length, 14, `Expected 14 JS files in js/, found ${jsFiles.length}`);
+    assert.strictEqual(jsFiles.length, 15, `Expected 15 JS files in js/, found ${jsFiles.length}`);
 
     const violations = [];
 
@@ -199,7 +199,7 @@ runSuite('Static Reject Scope Audit', () => {
         violations.map(v => `  ${v.file}:${v.line} -> ${v.code}`).join('\n')
     );
 
-    console.log(`  ✓ Audited all 14 JS files in js/: 0 un-namespaced reject references found.`);
+    console.log(`  ✓ Audited all 15 JS files in js/: 0 un-namespaced reject references found.`);
 });
 
 // -----------------------------------------------------------------------------
@@ -371,6 +371,7 @@ runSuite('Node vm Synthetic Runtime Initialization', () => {
         'server.js',
         'smb.js',
         'ckast-sync.js',
+        'laptop.js',
         'app.js'
     ];
 
@@ -392,6 +393,6 @@ console.log(`\n========================================`);
 console.log(`SUMMARY: ${passedSuites}/${totalSuites} suites passed (${failedSuites} failed)`);
 console.log(`========================================\n`);
 
-if (failedSuites > 0) {
-    process.exit(1);
-}
+// Timers started by the app scripts inside the synthetic runtime (connection
+// retries, polling) must not keep the verifier alive.
+process.exit(failedSuites > 0 ? 1 : 0);

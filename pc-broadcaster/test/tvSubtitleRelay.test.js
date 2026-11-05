@@ -137,3 +137,174 @@ test('PC SRT uses the existing TV overlay, follows seeks, survives long cues, an
     assert.throws(() => player.loadPcSubtitle('invalid.srt', 'bad'), /No valid/);
     player.stop(); assert.throws(() => player.loadPcSubtitle('captions.srt', SRT), /Open a movie/);
 });
+
+const TRACKS = [
+    { key: 'emb:5', lang: 'eng', label: 'English', name: 'movie.5.eng.srt', text: SRT },
+    { key: 'emb:6', lang: 'eng', label: 'English SDH', name: 'movie.6.eng.srt', text: SRT },
+    { key: 'side:movie.hin.srt', lang: 'hin', label: 'Hindi · movie.hin', name: 'movie.hin.srt', text: SRT }
+];
+function autoSetup(t, options = {}) {
+    const asked = [];
+    const relay = createTvSubtitleRelay({
+        retryMs: 1000, autoRetryDelayMs: 10,
+        autoTracks: file => { asked.push(file); return Promise.resolve(options.tracks ? options.tracks(file) : TRACKS); },
+        ...options
+    });
+    const sent = [];
+    const socket = { readyState: 1, send: data => sent.push(JSON.parse(data)) };
+    relay.attach(socket);
+    relay.receive(socket, CLIENT_INFO);
+    t.after(() => relay.close());
+    const ack = (message, extra = {}) => relay.receive(socket, { type: 'subtitle_ack', id: message.id, ...extra });
+    return { relay, socket, sent, asked, ack };
+}
+const CLIENT_INFO = { type: 'client_info', features: ['pc-subtitle-tracks'] };
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('a new TV movie sends its laptop tracks one at a time, unselected, and reports them', async t => {
+    const h = autoSetup(t);
+    h.relay.receive(h.socket, { intent: movie });
+    h.relay.receive(h.socket, { intent: movie }); // same movie again: no second collection
+    await until(() => h.sent.length === 1);
+    assert.deepEqual(h.asked, ['movie.mkv']);
+    const first = h.sent[0];
+    assert.equal(first.type, 'subtitle_load');
+    assert.deepEqual({ key: first.key, lang: first.lang, label: first.label, select: first.select, mediaId: first.mediaId, clientId: first.clientId },
+        { key: 'emb:5', lang: 'eng', label: 'English', select: false, mediaId: 'movie-1', clientId: 'tv' });
+    assert.equal(h.relay.getStatus().autoSubtitles.state, 'sending');
+    await pause(20);
+    assert.equal(h.sent.length, 1, 'next track waits for the acknowledgement');
+    h.ack(first, { cueCount: 2 });
+    await until(() => h.sent.length === 2);
+    assert.equal(h.sent[1].key, 'emb:6');
+    h.ack(h.sent[1], { cueCount: 2 });
+    h.ack(h.sent[2], { cueCount: 2 });
+    const status = h.relay.getStatus();
+    assert.equal(status.autoSubtitles.state, 'done');
+    assert.deepEqual(status.autoSubtitles.tracks.map(track => [track.label, track.state, track.cueCount]),
+        [['English', 'loaded', 2], ['English SDH', 'loaded', 2], ['Hindi · movie.hin', 'loaded', 2]]);
+    assert.equal(status.delaySeconds, 0);
+    assert.equal(status.available, true);
+});
+
+test('a TV that is not ready yet gets the track again with a fresh id until it accepts', async t => {
+    const h = autoSetup(t);
+    h.relay.receive(h.socket, { intent: movie });
+    await until(() => h.sent.length === 1);
+    h.ack(h.sent[0], { error: 'Wait until the TV movie is ready, then select the SRT again.' });
+    assert.equal(h.relay.getStatus().autoSubtitles.tracks[0].state, 'waiting');
+    await until(() => h.sent.length === 2);
+    assert.equal(h.sent[1].key, 'emb:5');
+    assert.notEqual(h.sent[1].id, h.sent[0].id, 'the TV caches acks by id, so a retry needs a new one');
+    h.ack(h.sent[1], { cueCount: 2 });
+    await until(() => h.sent.length === 3);
+    assert.equal(h.sent[2].key, 'emb:6');
+});
+
+test('retries stop after the window; parse errors are not retried', async t => {
+    const h = autoSetup(t, { autoRetryWindowMs: 40 });
+    h.relay.receive(h.socket, { intent: movie });
+    await until(() => h.sent.length === 1);
+    h.ack(h.sent[0], { error: 'No valid subtitle cues found in this SRT.' });
+    await until(() => h.sent.length === 2);
+    assert.equal(h.sent[1].key, 'emb:6');
+    const deadline = Date.now() + 2000;
+    while (h.relay.getStatus().autoSubtitles.tracks[1].state !== 'failed' && Date.now() < deadline) {
+        h.ack(h.sent[h.sent.length - 1], { error: 'Open a movie on the TV first.' });
+        await pause(15);
+    }
+    const tracks = h.relay.getStatus().autoSubtitles.tracks;
+    assert.equal(tracks[0].state, 'failed');
+    assert.match(tracks[0].error, /No valid/);
+    assert.equal(tracks[1].state, 'failed');
+});
+
+test('changing movie cancels the queue and collects the new movie', async t => {
+    const h = autoSetup(t, { tracks: file => file === 'next.mkv' ? [TRACKS[2]] : TRACKS });
+    h.relay.receive(h.socket, { intent: movie });
+    await until(() => h.sent.length === 1);
+    h.relay.receive(h.socket, { intent: { ...movie, mediaId: 'movie-2', file: 'next.mkv' } });
+    h.ack(h.sent[0], { cueCount: 2 }); // late ack for the old movie is ignored
+    await until(() => h.sent.length === 2);
+    assert.deepEqual(h.asked, ['movie.mkv', 'next.mkv']);
+    assert.deepEqual([h.sent[1].key, h.sent[1].mediaId], ['side:movie.hin.srt', 'movie-2']);
+    h.ack(h.sent[1], { cueCount: 2 });
+    await pause(20);
+    assert.equal(h.sent.length, 2, 'nothing from the old movie is sent');
+    assert.deepEqual(h.relay.getStatus().autoSubtitles.tracks.map(track => track.key), ['side:movie.hin.srt']);
+    h.relay.receive(h.socket, { intent: { ...movie, mediaId: 'movie-2', state: 'stopped' } });
+    assert.equal(h.relay.getStatus().autoSubtitles.state, 'idle');
+});
+
+test('collection that resolves after the movie changed is dropped', async t => {
+    const releases = [];
+    const h = autoSetup(t, { autoTracks: () => new Promise(resolve => releases.push(resolve)) });
+    h.relay.receive(h.socket, { intent: movie });
+    await until(() => releases.length === 1);
+    assert.equal(h.relay.getStatus().autoSubtitles.state, 'collecting');
+    h.relay.receive(h.socket, { intent: { ...movie, mediaId: 'movie-2' } });
+    releases[0](TRACKS);
+    await pause(20);
+    assert.equal(h.sent.length, 0);
+});
+
+test('manual sends and delay changes go ahead of the automatic queue', async t => {
+    const h = autoSetup(t);
+    h.relay.receive(h.socket, { intent: movie });
+    await until(() => h.sent.length === 1);
+    const transfer = h.relay.sendBytes('mine.srt', Buffer.from(SRT));
+    assert.equal(h.sent.length, 2);
+    const manual = h.sent[1];
+    assert.deepEqual([manual.key, manual.select, manual.name, manual.label], ['manual', true, 'mine.srt', 'PC: mine.srt']);
+    h.ack(h.sent[0], { cueCount: 2 }); // the preempted automatic message is ignored
+    h.ack(manual, { cueCount: 2 });
+    assert.deepEqual(await transfer, { name: 'mine.srt', cueCount: 2 });
+    await until(() => h.sent.length === 3);
+    assert.equal(h.sent[2].key, 'emb:5', 'the preempted track is sent again');
+    const delay = h.relay.setDelay(1.5);
+    assert.equal(h.sent[3].type, 'subtitle_delay');
+    h.ack(h.sent[3], { delaySeconds: 1.5 });
+    assert.deepEqual(await delay, { delaySeconds: 1.5 });
+    await until(() => h.sent.length === 5);
+    assert.equal(h.sent[4].key, 'emb:5');
+    h.ack(h.sent[4], { cueCount: 2 });
+    assert.equal(h.relay.getStatus().delaySeconds, 1.5, 'automatic tracks keep the confirmed delay');
+});
+
+test('a reconnecting TV gets its tracks again; failing collection is reported', async t => {
+    const h = autoSetup(t);
+    h.relay.receive(h.socket, { intent: movie });
+    await until(() => h.sent.length === 1);
+    const again = { readyState: 1, send: data => h.sent.push(JSON.parse(data)) };
+    h.relay.detach(h.socket);
+    h.relay.attach(again);
+    h.relay.receive(again, CLIENT_INFO);
+    h.relay.receive(again, { intent: movie });
+    await until(() => h.sent.length === 2);
+    assert.equal(h.sent[1].key, 'emb:5');
+    assert.deepEqual(h.asked, ['movie.mkv', 'movie.mkv']);
+
+    const failing = createTvSubtitleRelay({ autoTracks: () => Promise.reject(new Error('ffprobe missing')) });
+    t.after(() => failing.close());
+    failing.attach(again); failing.receive(again, CLIENT_INFO); failing.receive(again, { intent: { ...movie, mediaId: 'x' } });
+    await until(() => failing.getStatus().autoSubtitles.state === 'failed');
+    assert.equal(failing.getStatus().autoSubtitles.error, 'ffprobe missing');
+});
+
+test('an older TV app that never announces keyed tracks gets no automatic subtitles', async t => {
+    const asked = [];
+    const relay = createTvSubtitleRelay({ autoTracks: file => { asked.push(file); return Promise.resolve(TRACKS); } });
+    t.after(() => relay.close());
+    const sent = [];
+    const socket = { readyState: 1, send: data => sent.push(JSON.parse(data)) };
+    relay.attach(socket);
+    relay.receive(socket, { intent: movie });
+    await pause(20);
+    assert.deepEqual(asked, []);
+    assert.equal(sent.length, 0);
+    // An announcement after the movie is known starts the tracks for it.
+    relay.receive(socket, CLIENT_INFO);
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].select, false);
+    assert.deepEqual(asked, ['movie.mkv']);
+});

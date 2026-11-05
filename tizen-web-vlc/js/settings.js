@@ -124,6 +124,7 @@ var LanguageList = (function () {
     var langs = [
         { code: '',   name: 'Auto (file default)' },
         { code: 'en', name: 'English' },
+        { code: 'hi', name: 'हिन्दी (Hindi)' },
         { code: 'nl', name: 'Nederlands' },
         { code: 'de', name: 'Deutsch' },
         { code: 'fr', name: 'Français' },
