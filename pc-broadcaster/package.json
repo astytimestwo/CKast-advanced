@@ -3,6 +3,8 @@
   "version": "1.0.2",
   "description": "Private local Samsung TV casting with synchronized PC audio",
   "author": "CKast",
+  "license": "MIT",
+  "private": true,
   "main": "electron/main.js",
   "scripts": {
     "start": "electron-forge start",
