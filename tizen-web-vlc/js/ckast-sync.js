@@ -17,8 +17,24 @@ var CkastSync = (function () {
     var connectTimer = null, attemptStartedAt = 0, lastMessageAt = 0, failures = 0;
     var scanning = false, scanId = 0, lastScanAt = null, scanRequests = [];
     var everConnected = false, dropNotified = false;
+    /* Keep connection toasts out of the way during a movie: a drop that heals
+     * within LOST_TOAST_AFTER_MS shows nothing at all, and the "lost" toast (with
+     * its matching "back") appears at most once per TOAST_QUIET_MS. */
+    var LOST_TOAST_AFTER_MS = 5000, TOAST_QUIET_MS = 120000;
+    var lostToastTimer = null, lastLostToastAt = null;
     function notify(message) {
         try { if (typeof UI !== 'undefined' && UI && UI.toast) UI.toast(message); } catch (_) {}
+    }
+    function announceDropLater() {
+        if (dropNotified || lostToastTimer) return;
+        lostToastTimer = setTimeout(function () {
+            lostToastTimer = null;
+            if (connected) return;
+            if (lastLostToastAt !== null && Date.now() - lastLostToastAt < TOAST_QUIET_MS) return;
+            lastLostToastAt = Date.now();
+            dropNotified = true;
+            notify('Laptop audio lost — reconnecting…');
+        }, LOST_TOAST_AFTER_MS);
     }
     function mirrorVolume() {
         try {
@@ -107,7 +123,7 @@ var CkastSync = (function () {
     }
     function connectionLost(reason) {
         failures = 0;
-        if (!dropNotified) { dropNotified = true; notify('Laptop audio lost — reconnecting…'); }
+        announceDropLater();
         setStatus('PC Audio: ' + reason + ' — reconnecting...');
         var ip = getSavedIp();
         if (ip) connect(ip, true); else nextAttempt(0);
@@ -274,6 +290,8 @@ var CkastSync = (function () {
             acknowledged = -1;
             mirrorVolume();
             setStatus('PC Audio: Connected' + (intent ? ' — synchronizing...' : ''));
+            clearTimeout(lostToastTimer);
+            lostToastTimer = null;
             if (!everConnected) notify('Connected to laptop audio');
             else if (dropNotified) notify('Laptop audio back');
             everConnected = true;

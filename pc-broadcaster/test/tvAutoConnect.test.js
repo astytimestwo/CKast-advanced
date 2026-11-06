@@ -168,29 +168,54 @@ test('a silent connection is closed after 7 s and reconnected, with lost/back to
     assert.equal(dead.closed, true);
     assert.equal(h.sockets.length, 2, 'reconnects immediately');
     assert.equal(h.client.isConnected(), false);
-    assert.deepEqual(h.toasts, ['Connected to laptop audio', 'Laptop audio lost — reconnecting…']);
     dead.fail(); // the stale close event must not disturb the new attempt
     assert.equal(h.sockets.length, 2);
+    assert.deepEqual(h.toasts, ['Connected to laptop audio'], 'no toast until the drop lasts 5 s');
+    h.advance(5000);
+    assert.deepEqual(h.toasts, ['Connected to laptop audio', 'Laptop audio lost — reconnecting…']);
     h.last().open();
     assert.deepEqual(h.toasts, ['Connected to laptop audio', 'Laptop audio lost — reconnecting…', 'Laptop audio back']);
 });
 
-test('a dropped socket toasts once, keeps retrying, and announces the return', () => {
+test('a dropped socket toasts once after 5 s, keeps retrying, and announces the return', () => {
     const h = harness({ savedIp: '192.168.1.10' });
     h.client.init(); h.last().open();
     h.last().fail();
     assert.equal(h.sockets.length, 2);
     h.last().fail(); h.advance(3000); h.last().fail();
-    assert.deepEqual(h.toasts, ['Connected to laptop audio', 'Laptop audio lost — reconnecting…']);
+    assert.deepEqual(h.toasts, ['Connected to laptop audio']);
     assert.ok(h.requests.length > 0, 'two failures start a scan');
     const triesBeforeScanEnds = h.sockets.length;
     h.advance(15000); // the scan finds nothing, then the saved IP is tried again
+    assert.deepEqual(h.toasts, ['Connected to laptop audio', 'Laptop audio lost — reconnecting…']);
     assert.ok(h.sockets.length > triesBeforeScanEnds);
     assert.equal(h.last().readyState, 0);
     h.last().open();
     assert.equal(h.toasts.at(-1), 'Laptop audio back');
     assert.equal(h.toasts.length, 3);
-    h.last().fail(); h.last().open();
+});
+
+test('a short blip that heals within 5 s shows no toast at all', () => {
+    const h = harness({ savedIp: '192.168.1.10' });
+    h.client.init(); h.last().open();
+    h.last().fail();
+    h.advance(2000);
+    h.last().open();
+    h.advance(10000);
+    assert.deepEqual(h.toasts, ['Connected to laptop audio']);
+});
+
+test('repeated long drops toast at most once every 2 minutes', () => {
+    const h = harness({ savedIp: '192.168.1.10' });
+    h.client.init(); h.last().open();
+    const longDrop = () => { h.last().fail(); h.advance(6000); h.last().open(); };
+    longDrop();
+    assert.deepEqual(h.toasts.slice(1), ['Laptop audio lost — reconnecting…', 'Laptop audio back']);
+    h.heartbeatFor(30000);
+    longDrop();
+    assert.equal(h.toasts.length, 3, 'a second drop within 2 min stays quiet, and so does its return');
+    h.heartbeatFor(120000);
+    longDrop();
     assert.deepEqual(h.toasts.slice(3), ['Laptop audio lost — reconnecting…', 'Laptop audio back']);
 });
 
