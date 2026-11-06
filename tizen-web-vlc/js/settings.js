@@ -10,7 +10,7 @@ var Settings = (function () {
         urlDropCode: '',
         pcAudioIp: '',
         audioLang:        '',          // '' = auto (use file's default), or ISO code
-        subtitleLang:     'off',       // 'off' = no subs, '' = auto-pick first, or ISO code
+        subtitleLang:     'en',        // 'off' = no subs, '' = auto-pick first, or ISO code
         repeatMode:       'off',       // 'off' | 'one'
         autoPlay:         false,       // auto-play the next file in the folder when one finishes
         shuffle:          false,       // randomize playlist order (folder + recent) instead of alphabetical
@@ -35,6 +35,14 @@ var Settings = (function () {
         cache = {};
         for (var k in defaults)
             cache[k] = (stored && k in stored) ? stored[k] : defaults[k];
+        // English subtitles became the default. Every save writes the whole
+        // blob, so older TVs hold the previous 'off' default: move it to
+        // English once. A later explicit "Off" is saved with the marker.
+        if (!stored.subtitleDefaultEn) {
+            if (cache.subtitleLang === 'off') cache.subtitleLang = 'en';
+            cache.subtitleDefaultEn = true;
+            save();
+        } else cache.subtitleDefaultEn = true;
         return cache;
     }
     function save() {
