@@ -74,7 +74,8 @@ function createPlaybackIntentReceiver({ player, findLocalMatchingFile, send = ()
                     if (!current()) continue;
                     await applyVolume();
                     if (!current()) continue;
-                    if (intent.state === 'playing' && !intent.seeking) await player.play();
+                    // While the TV is seeking or buffering, audio waits paused at its position.
+                    if (intent.state === 'playing' && !intent.seeking && !intent.buffering) await player.play();
                 }
                 if (!current()) continue;
                 appliedRevision = intent.revision;

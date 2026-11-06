@@ -641,6 +641,7 @@ function registerLaptopLibrary(app, options = {}) {
             log(`[CKast Library] streaming ${relativeName} from byte ${start} (audio=${mode}, ${patches.length} patch${patches.length === 1 ? '' : 'es'})`);
 
             const source = fs.createReadStream(absolutePath, { start, end, highWaterMark: STREAM_HIGH_WATER_MARK });
+            watchStreamRate(source, relativeName, log);
             const overlapping = patches.filter((patch) => patch.offset <= end && patch.offset + patch.bytes.length > start);
             const stages = overlapping.length > 0
                 ? [source, createPatchTransform(overlapping, start), res]
@@ -659,6 +660,27 @@ function registerLaptopLibrary(app, options = {}) {
         root,
         clearCache: () => probeCache.clear()
     };
+}
+
+// How fast the TV actually pulls the file (Wi-Fi is the usual limit): one
+// line every 15 s for the first minute of a stream, and a summary when it ends.
+const RATE_TICK_MS = 15000, RATE_TICKS = 4, RATE_MIN_SUMMARY_MS = 3000;
+function watchStreamRate(source, name, log) {
+    const mbps = (bytes, ms) => (bytes * 8 / 1e6 / (ms / 1000)).toFixed(1);
+    const startedAt = Date.now();
+    let total = 0, tickBytes = 0, ticks = 0;
+    source.on('data', (chunk) => { total += chunk.length; tickBytes += chunk.length; });
+    const timer = setInterval(() => {
+        log(`[CKast Library] TV pulling ${mbps(tickBytes, RATE_TICK_MS)} Mbps (${name})`);
+        tickBytes = 0;
+        if (++ticks >= RATE_TICKS) clearInterval(timer);
+    }, RATE_TICK_MS);
+    timer.unref?.();
+    source.on('close', () => {
+        clearInterval(timer);
+        const ms = Date.now() - startedAt;
+        if (ms >= RATE_MIN_SUMMARY_MS) log(`[CKast Library] stream ended: ${(total / 1e6).toFixed(0)} MB in ${(ms / 1000).toFixed(0)} s, avg ${mbps(total, ms)} Mbps (${name})`);
+    });
 }
 
 module.exports = {

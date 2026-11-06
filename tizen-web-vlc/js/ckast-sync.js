@@ -349,16 +349,28 @@ var CkastSync = (function () {
         var type = payload.type;
         var changed = false;
         if (type === 'open') {
-            intent = { clientId: clientId, revision: ++revision, state: 'paused', file: payload.file, position: 0 };
+            intent = { clientId: clientId, revision: ++revision, state: 'paused', file: payload.file, position: 0, buffering: false };
             intent.mediaId = clientId + ':' + revision;
             lastSubtitleAck = null;
             opening = true;
             changed = true;
+        } else if (intent && type === 'buffering') {
+            // The laptop pauses at the TV's position while it buffers and
+            // resumes from there once the TV has data again.
+            var active = !!payload.active;
+            if (intent.buffering !== active && intent.state !== 'stopped') {
+                intent.buffering = active;
+                var at = payload.timePos;
+                if (!intent.seeking && typeof at === 'number' && isFinite(at) && at >= 0) intent.position = at;
+                intent.revision = ++revision;
+                changed = true;
+            }
         } else if (intent && /^(play|pause|stop|seek|seek_done)$/.test(type)) {
             if (type === 'play' || type === 'pause' || type === 'stop') {
                 intent.state = type === 'play' ? 'playing' : type === 'pause' ? 'paused' : 'stopped';
                 opening = false;
                 intent.seeking = false;
+                if (type === 'stop') intent.buffering = false;
             }
             if (type === 'seek') intent.seeking = true;
             if (type === 'seek_done') intent.seeking = false;
@@ -371,13 +383,25 @@ var CkastSync = (function () {
             var time = payload.currentTime;
             // Opening auto-plays on the TV. Ordinary telemetry never changes
             // explicit pause/play intent, even if AVPlay reports stale state.
-            if (opening && state === 'PLAYING') {
+            // AVPlay says PLAYING while it still buffers at 0:00, so audio
+            // starts only once the picture actually moves.
+            if (opening && state === 'PLAYING' && typeof time === 'number' && time > 0) {
                 opening = false;
                 intent.state = 'playing';
+                if (!intent.seeking && isFinite(time)) intent.position = time;
                 intent.revision = ++revision;
                 changed = true;
             }
-            if (!intent.seeking && typeof time === 'number' && isFinite(time) && time >= 0 &&
+            // Safety net for firmware that never reports the end of buffering:
+            // the picture moving again releases the hold.
+            if (intent.buffering && state === 'PLAYING' && !intent.seeking &&
+                typeof time === 'number' && isFinite(time) && time > intent.position + 1) {
+                intent.buffering = false;
+                intent.position = time;
+                intent.revision = ++revision;
+                changed = true;
+            }
+            if (!intent.seeking && !intent.buffering && typeof time === 'number' && isFinite(time) && time >= 0 &&
                 ((intent.state === 'playing' && state === 'PLAYING') ||
                  (intent.state === 'paused' && state === 'PAUSED'))) intent.position = time;
         }

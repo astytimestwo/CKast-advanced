@@ -125,6 +125,47 @@ test('seek holds audio until settlement and respects an intervening pause', asyn
     assert.equal(h.status.paused, true);
 });
 
+test('opening starts laptop audio only once the TV picture moves', async t => {
+    const h = harness(); t.after(h.close);
+    h.client.sendEvent({ type: 'open', file: 'movie.mkv' }); await h.idle();
+    h.client.sendEvent({ type: 'sync_state', playbackState: 'PLAYING', currentTime: 0 }); await h.idle();
+    assert.equal(h.status.paused, true, 'AVPlay says PLAYING at 0:00 while it still buffers');
+    h.client.sendEvent({ type: 'sync_state', playbackState: 'PLAYING', currentTime: 0.4 }); await h.idle();
+    assert.equal(h.status.paused, false);
+    assert.ok(Math.abs(h.calls.filter(Array.isArray).at(-1)[1] - 0.394) < 1e-9);
+});
+
+test('TV buffering pauses laptop audio at the TV position and resumes from there', async t => {
+    const h = harness(); t.after(h.close); await playing(h);
+    h.client.sendEvent({ type: 'buffering', active: true, timePos: 42 }); await h.idle();
+    assert.equal(h.status.paused, true);
+    assert.ok(Math.abs(h.calls.filter(Array.isArray).at(-1)[1] - 41.994) < 1e-9);
+    h.client.sendEvent({ type: 'sync_state', playbackState: 'PLAYING', currentTime: 42 }); await h.idle();
+    assert.equal(h.status.paused, true, 'a frozen playhead keeps the hold');
+    h.client.sendEvent({ type: 'buffering', active: false, timePos: 42.1 }); await h.idle();
+    assert.equal(h.status.paused, false);
+    assert.ok(Math.abs(h.calls.filter(Array.isArray).at(-1)[1] - 42.094) < 1e-9);
+});
+
+test('a pause pressed while the TV buffers survives the end of buffering', async t => {
+    const h = harness(); t.after(h.close); await playing(h);
+    h.client.sendEvent({ type: 'buffering', active: true, timePos: 42 }); await h.idle();
+    h.client.sendEvent({ type: 'pause', timePos: 42 }); await h.idle();
+    h.client.sendEvent({ type: 'buffering', active: false, timePos: 42 }); await h.idle();
+    assert.equal(h.status.paused, true);
+});
+
+test('a moving TV picture releases the hold when the end of buffering is never reported', async t => {
+    const h = harness(); t.after(h.close); await playing(h);
+    h.client.sendEvent({ type: 'buffering', active: true, timePos: 42 }); await h.idle();
+    for (const time of [42, 42.5, 42.9]) {
+        h.client.sendEvent({ type: 'sync_state', playbackState: 'PLAYING', currentTime: time }); await h.idle();
+        assert.equal(h.status.paused, true);
+    }
+    h.client.sendEvent({ type: 'sync_state', playbackState: 'PLAYING', currentTime: 43.2 }); await h.idle();
+    assert.equal(h.status.paused, false);
+});
+
 test('an old socket callback cannot disconnect a replacement connection', async t => {
     const h = harness(); t.after(h.close);
     const old = h.sockets[0]; h.client.connect(); h.connect(); old.onclose();

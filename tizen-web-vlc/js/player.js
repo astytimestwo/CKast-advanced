@@ -68,6 +68,12 @@ var Player = (function () {
     function setListener(name, fn) { if (name in listeners) listeners[name] = fn; }
     function emit(name) {
         if (listeners[name]) listeners[name].apply(null, [].slice.call(arguments, 1));
+        // The laptop holds its audio while the TV buffers.
+        if (name === 'onbuffering' && typeof CkastSync !== 'undefined') {
+            var at = NaN;
+            try { at = currentTime() / 1000.0; } catch (e) {}
+            CkastSync.sendEvent({ type: 'buffering', active: !!arguments[1], timePos: at });
+        }
         if (name === 'onprogress' && typeof CkastSync !== 'undefined') {
             var data = arguments[1];
             if (data && typeof data.time === 'number') {
