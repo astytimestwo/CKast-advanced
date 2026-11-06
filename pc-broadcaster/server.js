@@ -600,6 +600,8 @@ require('./lib/subtitlePage').registerSubtitlePage(app, tvSubtitles);
 // sides notice a dead /sync link within seconds.
 const { registerDiscovery, startSyncHeartbeat } = require('./lib/syncLink');
 registerDiscovery(app);
+// Laptop -> TV Wi-Fi check: open http://<laptop-ip>:8080/speedtest in the TV browser.
+require('./lib/speedTest').registerSpeedTest(app, { log: (message) => console.log(message) });
 let activeUsbSync = null;
 function handleTvUsbSyncConnection(ws, req) {
     console.log('[CKast Sync] TV USB Video player connected from ' + req.socket.remoteAddress);

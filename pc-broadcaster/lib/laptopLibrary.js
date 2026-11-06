@@ -597,7 +597,9 @@ function registerLaptopLibrary(app, options = {}) {
         }
 
         try {
-            const mode = req.query.audio === undefined ? DEFAULT_AUDIO_MODE : req.query.audio;
+            // CKAST_AUDIO_MODE overrides the default for TV troubleshooting.
+            const envMode = AUDIO_MODES.has(process.env.CKAST_AUDIO_MODE) ? process.env.CKAST_AUDIO_MODE : DEFAULT_AUDIO_MODE;
+            const mode = req.query.audio === undefined ? envMode : req.query.audio;
             if (typeof mode !== 'string' || !AUDIO_MODES.has(mode)) throw new HttpError(400, 'audio must be void, type, codec or keep');
 
             const segments = splitFileUrlPath(req.path);
