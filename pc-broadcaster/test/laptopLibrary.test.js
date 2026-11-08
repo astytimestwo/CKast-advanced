@@ -265,7 +265,7 @@ test('file route rejects traversal, hidden files, junctions and non-video files'
     assert.strictEqual((await fetch(fileUrl('Film 9.mkv', '?audio=loud'))).status, 400);
 });
 
-test('MKV void mode: audio TrackEntry IDs and Tracks CRC become EBML Void', async () => {
+test('MKV void mode: audio TrackEntries, audio blocks and the Tracks CRC become EBML Void', async () => {
     const { response, body } = await getBytes(fileUrl('Film 9.mkv', '?audio=void'));
     assert.strictEqual(response.status, 200);
     assert.strictEqual(response.headers.get('x-ckast-audio'), 'hidden');
@@ -279,10 +279,16 @@ test('MKV void mode: audio TrackEntry IDs and Tracks CRC become EBML Void', asyn
     const crcOffset = mkv.file.indexOf(mkv.tracksElement) + 4 + 8;
     assert.strictEqual(mkv.file[crcOffset], 0xBF);
 
+    // SimpleBlocks of tracks 2 and 3 (ID, 8-byte size 7, track VINT 0x82 / 0x83).
+    const blockOffset = (track) => mkv.file.indexOf(Buffer.concat([Buffer.from([0xA3]), sizeBytes(7), Buffer.from([0x80 | track])]));
+    const audioBlocks = [blockOffset(2), blockOffset(3)];
+    assert.ok(audioBlocks.every((offset) => offset > 0));
+
     const expected = Buffer.from(mkv.file);
-    for (const offset of [...audioOffsets, crcOffset]) expected[offset] = 0xEC;
+    for (const offset of [...audioOffsets, crcOffset, ...audioBlocks]) expected[offset] = 0xEC;
     assert.ok(body.equals(expected));
     assert.strictEqual(body[videoOffset], 0xAE);
+    assert.strictEqual(body[blockOffset(1)], 0xA3);
 
     const probed = await probeMediaFile(path.join(tmpRoot, 'Film 9.mkv'));
     assert.deepStrictEqual(probed.tracks.map((track) => track.entryOffset), [videoOffset, ...audioOffsets]);
@@ -318,12 +324,12 @@ test('MKV type mode turns audio TrackType 2 into 0x20 and keeps the entries', as
     assert.ok(body.equals(expected));
 });
 
-test('default audio mode is type, which keeps every video block readable', async () => {
-    assert.strictEqual(DEFAULT_AUDIO_MODE, 'type');
+test('default audio mode is void (the full strip)', async () => {
+    assert.strictEqual(DEFAULT_AUDIO_MODE, 'void');
     const plain = await getBytes(fileUrl('Film 9.mkv'));
-    const typed = await getBytes(fileUrl('Film 9.mkv', '?audio=type'));
+    const voided = await getBytes(fileUrl('Film 9.mkv', '?audio=void'));
     assert.strictEqual(plain.response.headers.get('x-ckast-audio'), 'hidden');
-    assert.ok(plain.body.equals(typed.body));
+    assert.ok(plain.body.equals(voided.body));
 });
 
 test('Range requests: partial, overlapping a patch, open-ended, suffix, 416 and HEAD', async () => {
@@ -496,7 +502,7 @@ async function ffprobeStreams(url) {
     return JSON.parse(result.stdout).streams;
 }
 
-test('ffmpeg/ffprobe see no audio in served MKV and MP4 files', { skip: !HAS_FFMPEG && 'ffmpeg/ffprobe not found', timeout: 120000 }, async (t) => {
+test('ffmpeg/ffprobe see no audio in served MKV and MP4 files', { skip: !HAS_FFMPEG && 'ffmpeg/ffprobe not found', timeout: 120000 }, async () => {
     const dir = path.join(tmpRoot, 'ffmpeg');
     fs.mkdirSync(dir, { recursive: true });
     const common = ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=25',
@@ -522,17 +528,23 @@ test('ffmpeg/ffprobe see no audio in served MKV and MP4 files', { skip: !HAS_FFM
             const url = fileUrl(`ffmpeg/${name}`, `?audio=${mode}`);
             const streams = (await ffprobeStreams(url)).map((s) => s.codec_type);
             assert.deepStrictEqual(streams, ['video'], `${name} ${mode} streams`);
-            const packets = await countVideoPackets(url);
-            if (name.endsWith('.mkv') && mode === 'void') {
-                // Known ffmpeg behaviour: blocks of a voided track are "Invalid
-                // track number", and the demuxer skips the rest of the cluster.
-                t.diagnostic(`ffmpeg reads ${packets}/${expectedPackets} video packets from a void-patched MKV`);
-            } else {
-                assert.strictEqual(packets, expectedPackets, `${name} ${mode} video packets`);
-            }
+            assert.strictEqual(await countVideoPackets(url), expectedPackets, `${name} ${mode} video packets`);
         }
+        // Every video packet comes through byte-identical.
+        assert.strictEqual(await videoPacketHashes(fileUrl(`ffmpeg/${name}`)), await videoPacketHashes(path.join(dir, name)), `${name} packet hashes`);
     }
 });
+
+async function videoPacketHashes(input) {
+    const result = await run('ffmpeg', ['-v', 'error', '-i', input, '-map', '0:v', '-c', 'copy', '-f', 'framemd5', '-']);
+    assert.strictEqual(result.status, 0, result.stderr);
+    // Size and hash only: without the audio track ffmpeg's start time (and so
+    // every timestamp) can shift by a constant.
+    return result.stdout.split(/\r?\n/)
+        .filter((line) => line && !line.startsWith('#'))
+        .map((line) => line.split(',').slice(-2).map((field) => field.trim()).join(' '))
+        .join('\n');
+}
 
 // ------------------------------------------------------------ real library (read-only)
 

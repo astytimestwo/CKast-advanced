@@ -101,6 +101,24 @@ test('listing renders folders first with file sizes, and hands the folder playli
     assert.equal(t.remote.length, 0, 'Back handler released when playback starts');
 });
 
+test('movies over the bitrate cap are summed up in one last row that plays nothing', () => {
+    const t = load();
+    t.Laptop.openBrowser();
+    t.xhrs[0].respond(200, { path: '/', entries: [{ name: 'Ok.mkv', isDir: false, size: 5 }],
+        overLimit: [{ name: 'Odyssey.mkv', mbps: 68 }, { name: 'Dune.mkv', mbps: 70 }], maxMbps: 25 });
+    const rows = t.rows();
+    assert.equal(rows.length, 2);
+    assert.match(rows[0].html, /Ok\.mkv/);
+    assert.match(rows[1].html, /2 movies over 25 Mbps not shown .*Play from USB/);
+    t.list.children[1].click();
+    assert.equal(t.plays.length, 0);
+
+    // Only heavy movies: the note replaces "Empty folder."; one movie reads singular.
+    t.Laptop.openBrowser();
+    t.xhrs[1].respond(200, { path: '/', entries: [], overLimit: [{ name: 'Odyssey.mkv', mbps: 68 }], maxMbps: 25 });
+    assert.deepEqual(t.rows().map(r => /1 movie over 25 Mbps/.test(r.html)), [true]);
+});
+
 test('leaving the player reopens the folder the movie came from, with Back still working', () => {
     const t = load();
     t.Laptop.openBrowser();

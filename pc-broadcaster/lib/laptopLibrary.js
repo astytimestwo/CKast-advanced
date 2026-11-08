@@ -3,16 +3,26 @@
 // Serves the laptop's movie library to the TV over Wi-Fi.
 //
 //   GET /library/list?path=<dir>            -> folders + playable video files
+//                                              (files over the bitrate cap are
+//                                              listed apart, in overLimit)
 //   GET|HEAD /library/file/<seg>/<seg>/...   -> byte stream with Range support
 //
-// The file route hides the audio tracks from the TV on the fly by patching a
-// few header bytes (Matroska TrackEntry -> Void, MP4 'trak' -> 'free'), so the
-// TV plays the picture silently while the laptop plays the sound in MPV.
-// Content-Length never changes; only bytes inside the header are rewritten.
+// The file route hides the audio from the TV on the fly, so the TV plays the
+// picture silently while the laptop plays the sound in MPV: Matroska audio
+// elements become same-size EBML Void (see mkvAudioStrip.js), an MP4 sound
+// 'trak' becomes 'free'. Content-Length and every byte offset stay the same.
 
 const fs = require('fs');
 const path = require('path');
 const { Transform, pipeline } = require('stream');
+const {
+    readAt,
+    readEbmlElementAt,
+    readUnsigned,
+    readFloat,
+    ebmlChildren
+} = require('./ebml');
+const { buildStripPlan, createStripTransform } = require('./mkvAudioStrip');
 
 const VIDEO_EXTENSIONS = new Set([
     '.mkv', '.webm', '.mp4', '.m4v', '.mov', '.avi', '.ts', '.m2ts',
@@ -34,17 +44,19 @@ const CONTENT_TYPES = {
     '.flv': 'video/x-flv'
 };
 
-// void : Matroska audio TrackEntry ID -> EBML Void; MP4 sound 'trak' -> 'free'.
-//        NOTE: ffmpeg's Matroska demuxer treats blocks of a voided track as
-//        invalid and skips the rest of each cluster, losing video too.
+// void : Matroska: every audio element (TrackEntry, SimpleBlock/BlockGroup,
+//        cue entry) becomes an EBML Void of the same size (mkvAudioStrip.js),
+//        so the TV sees a plain video-only file. MP4: sound 'trak' -> 'free'.
 // type : Matroska audio TrackType 2 -> 0x20 (control); MP4 same as void.
-//        Blocks stay valid; ffmpeg drops the track quietly and keeps video.
+//        Caused shimmer / missing picture in motion scenes on the Samsung TV
+//        (the audio blocks stay in the clusters under an odd track type).
 // codec: Matroska audio CodecID -> 'XXXX...'; MP4 unchanged.
-// keep : no patch.
+// keep : no patch (the TV plays the sound too; mute the TV).
 const AUDIO_MODES = new Set(['void', 'type', 'codec', 'keep']);
-// 'type' is the default: on RE26.mkv ffprobe read all 720 video packets of the
-// first 30 s with 'type' but only 19 with 'void'. 'codec' is the TV fallback.
-const DEFAULT_AUDIO_MODE = 'type';
+const DEFAULT_AUDIO_MODE = 'void';
+// Files whose average bitrate is above this are left out of the TV's list:
+// the Wi-Fi link to the TV can't keep up with them (play those from USB).
+const DEFAULT_MAX_MBPS = 25;
 const MKV_HIDDEN_TRACK_TYPE = 0x20;
 const SKIPPED_NAMES = new Set(['$recycle.bin', 'system volume information']);
 
@@ -59,6 +71,15 @@ const EBML_HEADER = 0x1A45DFA3;
 const SEGMENT = 0x18538067;
 const CLUSTER = 0x1F43B675;
 const TRACKS = 0x1654AE6B;
+const INFO = 0x1549A966;
+const TIMESTAMP_SCALE = 0x2AD7B1;
+const DURATION = 0x4489;
+const SEEK_HEAD = 0x114D9B74;
+const SEEK = 0x4DBB;
+const SEEK_ID = 0x53AB;
+const SEEK_POSITION = 0x53AC;
+const CUES = 0x1C53BB6B;
+const MKV_SMALL_MASTER_MAX = 1024 * 1024;
 const TRACK_ENTRY = 0xAE;
 const TRACK_TYPE = 0x83;
 const TRACK_NUMBER = 0xD7;
@@ -77,93 +98,7 @@ class HttpError extends Error {
     }
 }
 
-// ---------------------------------------------------------------- file reads
-
-async function readAt(fh, position, length) {
-    const buf = Buffer.allocUnsafe(length);
-    let filled = 0;
-    while (filled < length) {
-        const { bytesRead } = await fh.read(buf, filled, length - filled, position + filled);
-        if (bytesRead === 0) break;
-        filled += bytesRead;
-    }
-    return buf.subarray(0, filled);
-}
-
 // ---------------------------------------------------------------- EBML
-
-function readEbmlId(buf, off) {
-    if (off >= buf.length) return null;
-    const first = buf[off];
-    let length = 1;
-    let mask = 0x80;
-    while (length <= 4 && !(first & mask)) {
-        mask >>= 1;
-        length++;
-    }
-    if (length > 4 || off + length > buf.length) return null;
-    let id = 0;
-    for (let i = 0; i < length; i++) id = id * 256 + buf[off + i];
-    return { id, length };
-}
-
-function readEbmlSize(buf, off) {
-    if (off >= buf.length) return null;
-    const first = buf[off];
-    let length = 1;
-    let mask = 0x80;
-    while (length <= 8 && !(first & mask)) {
-        mask >>= 1;
-        length++;
-    }
-    if (length > 8 || off + length > buf.length) return null;
-    let value = first & (mask - 1);
-    let allOnes = value === mask - 1;
-    for (let i = 1; i < length; i++) {
-        const byte = buf[off + i];
-        value = value * 256 + byte;
-        if (byte !== 0xFF) allOnes = false;
-    }
-    return { value, length, unknown: allOnes };
-}
-
-function readEbmlElement(buf, off) {
-    const id = readEbmlId(buf, off);
-    if (!id) return null;
-    const size = readEbmlSize(buf, off + id.length);
-    if (!size) return null;
-    return {
-        id: id.id,
-        headerLength: id.length + size.length,
-        size: size.value,
-        unknownSize: size.unknown
-    };
-}
-
-async function readEbmlElementAt(fh, position) {
-    const buf = await readAt(fh, position, 12);
-    return readEbmlElement(buf, 0);
-}
-
-function readUnsigned(buf, off, length) {
-    let value = 0;
-    for (let i = 0; i < length; i++) value = value * 256 + buf[off + i];
-    return value;
-}
-
-// Iterate the children of a master element held in `buf` between start/end.
-function* ebmlChildren(buf, start, end) {
-    let off = start;
-    while (off < end) {
-        const el = readEbmlElement(buf, off);
-        if (!el || el.unknownSize) return;
-        const dataStart = off + el.headerLength;
-        const dataEnd = dataStart + el.size;
-        if (dataEnd > end) return;
-        yield { id: el.id, offset: off, dataStart, dataEnd };
-        off = dataEnd;
-    }
-}
 
 function parseMatroskaTracks(buf, baseOffset) {
     const tracks = [];
@@ -206,6 +141,35 @@ function parseMatroskaTracks(buf, baseOffset) {
     return { tracks, tracksCrcOffset };
 }
 
+function parseMatroskaDuration(buf) {
+    let scale = 1000000;
+    let duration = null;
+    for (const field of ebmlChildren(buf, 0, buf.length)) {
+        const length = field.dataEnd - field.dataStart;
+        if (field.id === TIMESTAMP_SCALE && length >= 1 && length <= 6) scale = readUnsigned(buf, field.dataStart, length);
+        else if (field.id === DURATION) duration = readFloat(buf, field.dataStart, length);
+    }
+    if (duration === null) return null;
+    const seconds = duration * scale / 1e9;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+function parseSeekHeadCues(buf, segmentStart) {
+    for (const seek of ebmlChildren(buf, 0, buf.length)) {
+        if (seek.id !== SEEK) continue;
+        let id = null;
+        let position = null;
+        for (const field of ebmlChildren(buf, seek.dataStart, seek.dataEnd)) {
+            const length = field.dataEnd - field.dataStart;
+            if (length < 1 || length > 6) continue;
+            if (field.id === SEEK_ID) id = readUnsigned(buf, field.dataStart, length);
+            else if (field.id === SEEK_POSITION) position = readUnsigned(buf, field.dataStart, length);
+        }
+        if (id === CUES && position !== null) return segmentStart + position;
+    }
+    return null;
+}
+
 async function parseMatroska(fh, fileSize) {
     const header = await readEbmlElementAt(fh, 0);
     if (!header || header.id !== EBML_HEADER || header.unknownSize) {
@@ -217,27 +181,45 @@ async function parseMatroska(fh, fileSize) {
     const segmentStart = segmentOffset + segment.headerLength;
     const segmentEnd = segment.unknownSize ? fileSize : Math.min(fileSize, segmentStart + segment.size);
 
+    const info = {
+        container: 'matroska',
+        tracksFound: false,
+        hasVideo: null,
+        tracks: [],
+        tracksCrcOffset: null,
+        segmentStart,
+        segmentEnd,
+        firstClusterOffset: null,
+        cuesOffset: null,
+        durationSec: null
+    };
     let position = segmentStart;
     while (position < segmentEnd && position < MKV_SCAN_LIMIT) {
         const el = await readEbmlElementAt(fh, position);
-        if (!el || el.id === CLUSTER) break;
+        if (!el) break;
+        if (el.id === CLUSTER) {
+            info.firstClusterOffset = position;
+            break;
+        }
         const dataStart = position + el.headerLength;
         if (el.id === TRACKS) {
             if (el.unknownSize || el.size > MKV_TRACKS_MAX) throw new Error('Matroska Tracks element too large');
-            const buf = await readAt(fh, dataStart, el.size);
-            const parsed = parseMatroskaTracks(buf, dataStart);
-            return {
-                container: 'matroska',
-                tracksFound: true,
-                hasVideo: parsed.tracks.some((track) => track.type === 1),
-                tracks: parsed.tracks,
-                tracksCrcOffset: parsed.tracksCrcOffset
-            };
+            const parsed = parseMatroskaTracks(await readAt(fh, dataStart, el.size), dataStart);
+            info.tracksFound = true;
+            info.hasVideo = parsed.tracks.some((track) => track.type === 1);
+            info.tracks = parsed.tracks;
+            info.tracksCrcOffset = parsed.tracksCrcOffset;
+        } else if (el.id === INFO && !el.unknownSize && el.size <= MKV_SMALL_MASTER_MAX) {
+            info.durationSec = parseMatroskaDuration(await readAt(fh, dataStart, el.size));
+        } else if (el.id === SEEK_HEAD && !el.unknownSize && el.size <= MKV_SMALL_MASTER_MAX && info.cuesOffset === null) {
+            info.cuesOffset = parseSeekHeadCues(await readAt(fh, dataStart, el.size), segmentStart);
+        } else if (el.id === CUES) {
+            info.cuesOffset = position;
         }
         if (el.unknownSize) break;
         position = dataStart + el.size;
     }
-    return { container: 'matroska', tracksFound: false, hasVideo: null, tracks: [], tracksCrcOffset: null };
+    return info;
 }
 
 // ---------------------------------------------------------------- MP4 / MOV
@@ -293,8 +275,10 @@ async function parseMp4(fh, fileSize) {
 
     const traks = [];
     let fragmented = false;
+    let durationSec = null;
     for await (const box of mp4Children(fh, moov.dataStart, moov.end)) {
         if (box.type === 'mvex') fragmented = true;
+        if (box.type === 'mvhd') durationSec = parseMvhdDuration(await readAt(fh, box.dataStart, 32));
         if (box.type !== 'trak') continue;
         let handler = null;
         const mdia = await findMp4Child(fh, box, 'mdia');
@@ -310,8 +294,33 @@ async function parseMp4(fh, fileSize) {
         tracksFound: true,
         hasVideo: traks.some((trak) => trak.handler === 'vide'),
         traks,
-        fragmented
+        fragmented,
+        durationSec
     };
+}
+
+// mvhd: version(1) flags(3), then 32- or 64-bit times, timescale and duration.
+function parseMvhdDuration(buf) {
+    if (buf.length < 20) return null;
+    let timescale;
+    let duration;
+    if (buf[0] === 1) {
+        if (buf.length < 32) return null;
+        timescale = buf.readUInt32BE(20);
+        duration = Number(buf.readBigUInt64BE(24));
+    } else {
+        timescale = buf.readUInt32BE(12);
+        duration = buf.readUInt32BE(16);
+        if (duration === 0xFFFFFFFF) return null;
+    }
+    const seconds = duration / timescale;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+// Average bitrate in Mbps from the size and the container's duration, or null.
+function averageMbps(info, size) {
+    if (!info || !Number.isFinite(info.durationSec) || info.durationSec <= 0) return null;
+    return size * 8 / info.durationSec / 1e6;
 }
 
 // ---------------------------------------------------------------- probing
@@ -516,6 +525,30 @@ function registerLaptopLibrary(app, options = {}) {
         return promise;
     }
 
+    // Matroska audio-strip plan, built once per file (reads the cues).
+    function getStripPlan(absolutePath, stat, info) {
+        const cached = probeCache.get(absolutePath.toLowerCase());
+        if (!cached || cached.size !== stat.size || cached.mtimeMs !== stat.mtimeMs) {
+            return Promise.resolve({ reason: 'file changed' });
+        }
+        if (!cached.stripPromise) {
+            cached.stripPromise = (async () => {
+                const fh = await fs.promises.open(absolutePath, 'r');
+                try {
+                    return await buildStripPlan(fh, info);
+                } finally {
+                    await fh.close();
+                }
+            })().catch((err) => ({ reason: err.message }));
+        }
+        return cached.stripPromise;
+    }
+
+    const maxMbps = Number.isFinite(options.maxMbps)
+        ? options.maxMbps
+        : (Number(process.env.CKAST_MAX_MBPS) > 0 ? Number(process.env.CKAST_MAX_MBPS) : DEFAULT_MAX_MBPS);
+    const warnedNoStrip = new Set();
+
     function setCommonHeaders(res) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, X-CKast-Audio');
@@ -567,15 +600,22 @@ function registerLaptopLibrary(app, options = {}) {
                 if (!VIDEO_EXTENSIONS.has(path.extname(name).toLowerCase())) return null;
                 const info = await getMediaInfo(entryPath, entryStat);
                 if (info.hasVideo === false) return null;
+                const mbps = averageMbps(info, entryStat.size);
+                if (mbps !== null && mbps > maxMbps) return { name, overLimit: true, mbps: Math.round(mbps) };
                 return { name, isDir: false, size: entryStat.size };
             });
 
-            const entries = candidates.filter(Boolean).sort((a, b) => {
+            const byName = (a, b) => collator.compare(a.name, b.name);
+            const found = candidates.filter(Boolean);
+            const entries = found.filter((entry) => !entry.overLimit).sort((a, b) => {
                 if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-                return collator.compare(a.name, b.name);
+                return byName(a, b);
             });
+            const overLimit = found.filter((entry) => entry.overLimit)
+                .sort(byName)
+                .map(({ name, mbps }) => ({ name, mbps }));
             setCommonHeaders(res);
-            res.json({ path: '/' + segments.join('/'), entries });
+            res.json({ path: '/' + segments.join('/'), entries, overLimit, maxMbps });
         } catch (err) {
             sendError(res, err, 'library_list_failed');
         }
@@ -609,12 +649,27 @@ function registerLaptopLibrary(app, options = {}) {
             if (!VIDEO_EXTENSIONS.has(extension)) throw new HttpError(404, 'File not found');
 
             const size = stat.size;
-            const patches = mode === 'keep' ? [] : buildAudioPatches(await getMediaInfo(absolutePath, stat), mode);
+            const relativeName = segments.join('/');
+            const info = mode === 'keep' ? null : await getMediaInfo(absolutePath, stat);
+            let strip = null;
+            let patches = [];
+            if (mode === 'void' && info.container === 'matroska') {
+                // Header-only voiding breaks Matroska demuxers: the blocks have
+                // to go too, so it's the full strip or nothing.
+                const built = await getStripPlan(absolutePath, stat, info);
+                strip = built.plan || null;
+                if (!strip && built.reason !== 'no audio tracks' && !warnedNoStrip.has(absolutePath)) {
+                    warnedNoStrip.add(absolutePath);
+                    log(`[CKast Library] can't hide the audio in ${relativeName} (${built.reason}); the TV will play its sound too`);
+                }
+            } else if (info) {
+                patches = buildAudioPatches(info, mode);
+            }
             const range = parseRangeHeader(req.headers.range, size);
 
             setCommonHeaders(res);
             res.setHeader('Accept-Ranges', 'bytes');
-            res.setHeader('X-CKast-Audio', patches.length > 0 ? 'hidden' : 'unchanged');
+            res.setHeader('X-CKast-Audio', strip || patches.length > 0 ? 'hidden' : 'unchanged');
 
             if (range && range.unsatisfiable) {
                 res.setHeader('Content-Range', `bytes */${size}`);
@@ -639,16 +694,23 @@ function registerLaptopLibrary(app, options = {}) {
                 return;
             }
 
-            const relativeName = segments.join('/');
-            log(`[CKast Library] streaming ${relativeName} from byte ${start} (audio=${mode}, ${patches.length} patch${patches.length === 1 ? '' : 'es'})`);
+            const how = strip ? 'audio blanked as it streams' : `${patches.length} patch${patches.length === 1 ? '' : 'es'}`;
+            log(`[CKast Library] streaming ${relativeName} from byte ${start} (audio=${mode}, ${how})`);
 
+            // Opened before the read stream so a failure here sends a clean 500.
+            const stripFh = strip ? await fs.promises.open(absolutePath, 'r') : null;
+            const lostBefore = strip ? strip.lostAt : null;
             const source = fs.createReadStream(absolutePath, { start, end, highWaterMark: STREAM_HIGH_WATER_MARK });
             watchStreamRate(source, relativeName, log);
             const overlapping = patches.filter((patch) => patch.offset <= end && patch.offset + patch.bytes.length > start);
-            const stages = overlapping.length > 0
-                ? [source, createPatchTransform(overlapping, start), res]
-                : [source, res];
+            let stages = [source, res];
+            if (strip) stages = [source, createStripTransform(strip, stripFh, start, STREAM_HIGH_WATER_MARK), res];
+            else if (overlapping.length > 0) stages = [source, createPatchTransform(overlapping, start), res];
             pipeline(...stages, (err) => {
+                if (stripFh) stripFh.close().catch(() => {});
+                if (strip && strip.lostAt !== lostBefore) {
+                    log(`[CKast Library] ${relativeName}: unreadable layout from byte ${strip.lostAt}; audio after it is not hidden`);
+                }
                 if (!err) return;
                 if (err.code === 'ERR_STREAM_PREMATURE_CLOSE' || res.destroyed || req.destroyed) return;
                 reportError('library_stream_failed', err);
@@ -693,6 +755,7 @@ module.exports = {
     parseRangeHeader,
     AUDIO_MODES,
     DEFAULT_AUDIO_MODE,
+    DEFAULT_MAX_MBPS,
     VIDEO_EXTENSIONS,
     CONTENT_TYPES
 };

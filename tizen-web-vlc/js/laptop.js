@@ -9,6 +9,7 @@
  * The laptop's address is the PC Audio IP the sync link already uses
  * (CkastSync.getSavedIp()); the API lives on port 8080:
  *   GET /library/list?path=<dir>   → { path, entries: [{ name, isDir, size }] }
+ *                                    (+ overLimit: [{ name, mbps }], maxMbps)
  *   GET /library/file/<seg>/<seg>  → the file itself (Range-capable)
  * No sidecar subtitles are attached: the laptop sends subtitles itself.
  * ==========================================================================*/
@@ -185,6 +186,18 @@ var Laptop = (function () {
                 });
                 ul.appendChild(li);
             });
+
+            // Movies the laptop left out because Wi-Fi can't carry their bitrate.
+            var over = res.overLimit || [];
+            if (over.length) {
+                var note = document.createElement('li');
+                note.dataset.dir = '0';
+                note.className = 'laptop-note';
+                note.innerHTML = '<span class="icon">i</span><span class="name">' +
+                    (over.length === 1 ? '1 movie' : over.length + ' movies') + ' over ' +
+                    esc(String(res.maxMbps || 25)) + ' Mbps not shown (too heavy for Wi-Fi). Play from USB.</span>';
+                ul.appendChild(note);
+            }
 
             if (!ul.children.length)
                 ul.innerHTML = '<li><span class="icon">i</span><span class="name">Empty folder.</span></li>';
