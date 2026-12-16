@@ -3,6 +3,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 const { probeMedia } = require('./mediaProbe');
+const { pathKey } = require('./pathKey');
 
 const MOVIE_EXTENSIONS = new Set([
     '.mkv', '.mp4', '.m4v', '.mov', '.avi', '.webm',
@@ -12,14 +13,14 @@ const SUBTITLE_EXTENSIONS = new Set(['.srt', '.ass', '.ssa', '.vtt']);
 const POSTER_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 
 function normalizeForComparison(filePath) {
-    return path.resolve(filePath).replace(/[\\/]+$/, '').toLowerCase();
+    return pathKey(path.resolve(filePath).replace(/[\\/]+$/, ''));
 }
 
 function isInsideRoot(root, target) {
     const normalizedRoot = normalizeForComparison(root);
     const normalizedTarget = normalizeForComparison(target);
     return normalizedTarget === normalizedRoot ||
-        normalizedTarget.startsWith(normalizedRoot + path.sep.toLowerCase());
+        normalizedTarget.startsWith(normalizedRoot + path.sep);
 }
 
 function movieId(filePath) {
@@ -93,9 +94,9 @@ function findPoster(moviePath, allFiles) {
         path.dirname(moviePath),
         path.basename(moviePath, path.extname(moviePath))
     );
-    const lookup = new Map(allFiles.map((filePath) => [normalizeForComparison(filePath), filePath]));
+    const lookup = new Map(allFiles.map((filePath) => [normalizeForComparison(filePath).toLowerCase(), filePath]));
     for (const extension of POSTER_EXTENSIONS) {
-        const poster = lookup.get(normalizeForComparison(stemPath + extension));
+        const poster = lookup.get(normalizeForComparison(stemPath + extension).toLowerCase());
         if (poster) return poster;
     }
     return null;

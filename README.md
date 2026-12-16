@@ -6,16 +6,38 @@ CKast is a local-network media system for Samsung Tizen TVs. The TV plays the vi
 
 - `pc-broadcaster/` — Node.js service (plus an Electron desktop app). It indexes local media and controls MPV for PC audio.
 - `tizen-web-vlc/` — extended Tizen player for USB, SMB, and network media. Its CKast integration synchronizes locally played TV video with MPV audio on the PC through `/sync`.
-- `start-advanced.bat` — starts the Node service directly on port 8080, using `D:\ckast_d` as the default media directory.
+- `start-advanced.bat` (Windows) and `start-advanced.sh` (Linux) — start the Node service directly on port 8080. The default media directory is `D:\ckast_d` on Windows and `~/Videos/CKast` on Linux.
 
 ## Requirements
 
-- Windows 10 or later for the desktop application.
+- Windows 10 or later, or Linux. The Electron desktop application and desktop mirroring are Windows-only; playing movies in sync works on both.
 - Node.js 20 or 22 for development.
 - A Samsung Tizen TV and PC on the same trusted LAN.
 - Samsung's Tizen TV tooling or VS Code extension for building and signing TV packages.
 
 The Electron application downloads checksum-pinned MPV and FFmpeg builds during its first-run setup. When running only `server.js`, provide MPV, FFmpeg, and FFprobe through the documented environment variables or expected local paths.
+
+## Linux
+
+Install Node.js 20 or newer, then MPV and FFmpeg from your distribution. On Ubuntu or Debian:
+
+```bash
+sudo apt install mpv ffmpeg
+```
+
+Put movies in `~/Videos/CKast` and start the service:
+
+```bash
+./start-advanced.sh
+```
+
+To use another folder, set `CKAST_MEDIA_DIR`:
+
+```bash
+CKAST_MEDIA_DIR=/path/to/movies ./start-advanced.sh
+```
+
+The first start installs the Node packages. The script prints the laptop's addresses; enter the one on your home network in the TV app's settings if the TV does not find the laptop by itself. If a firewall is on, allow TCP port 8080 from your local network. `./open-subtitles.sh` opens the subtitle picker. Settings are kept in `~/.config/CKast` and the cache in `~/.cache/CKast`.
 
 ## Desktop development
 
@@ -62,7 +84,7 @@ SMB credentials are stored unencrypted in the TV application's local storage. Pr
 
 ## Media library
 
-The default Windows library is `D:\ckast_d`. It may be changed in the desktop application's settings or with `CKAST_MEDIA_DIR` when starting the standalone service. Movies are discovered recursively. Posters and external subtitles are associated by filename stem.
+The default library is `D:\ckast_d` on Windows and `~/Videos/CKast` on Linux. It may be changed in the desktop application's settings or with `CKAST_MEDIA_DIR` when starting the standalone service. Movies are discovered recursively. Posters and external subtitles are associated by filename stem.
 
 ## Network and privacy
 
@@ -78,8 +100,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. CKast is d
 ## Send PC subtitles to the extended TV player
 
 Start a movie in `tizen-web-vlc` and connect **PC Audio** in the TV settings.
-For the batch-file workflow, start `start-advanced.bat`, then double-click
-`open-subtitles.bat` (or visit http://127.0.0.1:8080/subtitles/). Choose an SRT
+Without the desktop app, run `start-advanced.bat`, then double-click
+`open-subtitles.bat` (on Linux, the `.sh` versions of both; or visit http://127.0.0.1:8080/subtitles/). Choose an SRT
 and press **Send to TV**. The page shows the VLC TV connection and movie, and
 confirms delivery. The page is available only on the PC running the server;
 you can close it after sending and continue using the TV remote normally.

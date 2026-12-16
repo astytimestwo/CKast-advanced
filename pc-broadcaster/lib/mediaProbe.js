@@ -46,7 +46,7 @@ function resolveFfprobePath() {
     }
 
     if (process.env.FFMPEG_PATH) {
-        const sibling = path.join(path.dirname(process.env.FFMPEG_PATH), 'ffprobe.exe');
+        const sibling = path.join(path.dirname(process.env.FFMPEG_PATH), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
         if (fs.existsSync(sibling)) return sibling;
     }
 

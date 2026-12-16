@@ -17,7 +17,7 @@ async function poll() {
         document.getElementById('auto-subs').textContent = describeAuto(status.autoSubtitles);
     } catch (_) {
         available = false;
-        document.getElementById('connection').textContent = 'Server unavailable · Start start-advanced.bat';
+        document.getElementById('connection').textContent = 'Server unavailable · Run start-advanced on this PC';
         document.getElementById('movie').textContent = '';
     }
     updateButton();

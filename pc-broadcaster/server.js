@@ -10,7 +10,7 @@ const {
     resolveFfprobePath
 } = require('./lib/mediaProbe');
 const { FileVideoStreamer, resolveFfmpegPath } = require('./lib/fileVideoStreamer');
-const { DesktopCapture } = require('./lib/desktopCapture');
+const { DesktopCapture, assertDesktopCaptureSupported } = require('./lib/desktopCapture');
 const { TvSession } = require('./lib/tvSession');
 const { FilePlaybackCoordinator } = require('./lib/filePlaybackCoordinator');
 const { createShutdown } = require('./lib/shutdown');
@@ -707,6 +707,7 @@ function stopCapture(options = {}) {
 }
 
 function startCapture() {
+    assertDesktopCaptureSupported();
     clearSyncResume();
     disarmAutoAudioFollow();
     fileVideo.stop();
@@ -882,10 +883,10 @@ const actions = {
     getCurrentMedia: () => currentMedia
 };
 
-app.post('/start', (req, res) => {
+app.post('/start', asyncRoute(async (req, res) => {
     startCapture();
     res.json({ success: true, message: 'Capture started' });
-});
+}));
 
 app.post('/stop', (req, res) => {
     stopCapture({ notifyTv: true });
@@ -1229,6 +1230,8 @@ async function warmLaptopSubtitles() {
 if (require.main === module) {
     process.once('SIGINT', () => handleShutdownSignal('SIGINT'));
     process.once('SIGTERM', () => handleShutdownSignal('SIGTERM'));
+    // Closing the terminal window.
+    process.once('SIGHUP', () => handleShutdownSignal('SIGHUP'));
     startNetworkServer().then(() => {
         console.log(`\nCKast TV service running on port ${PORT}`);
         warmLaptopSubtitles().catch((err) => reportError('subtitle_warmup_failed', err));

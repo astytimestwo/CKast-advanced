@@ -18,7 +18,7 @@ var Laptop = (function () {
 
     var PORT = 8080;
     var LIST_TIMEOUT_MS = 4000;
-    var NOT_FOUND_MSG = 'Laptop not found. Start CKast on the laptop (start-advanced.bat) — ' +
+    var NOT_FOUND_MSG = 'Laptop not found. Start CKast on the laptop (start-advanced) — ' +
                         'the TV connects to it automatically.';
 
     function dbg(msg) { if (typeof Debug !== 'undefined' && Debug.send) Debug.send('LAPTOP', msg); }

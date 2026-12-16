@@ -1,6 +1,7 @@
 const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -11,13 +12,26 @@ function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
 }
 
-function resolveMpvPath() {
+// Where MPV listens for commands: a named pipe on Windows, a Unix socket
+// elsewhere. The per-user runtime folder is private and cleared at logout.
+function createIpcPath(platform = process.platform) {
+    const name = 'ckast-mpv-' + process.pid + '-' + Date.now();
+    if (platform === 'win32') return '\\\\.\\pipe\\' + name;
+    return path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), name + '.sock');
+}
+
+function resolveMpvPath(platform = process.platform) {
     if (process.env.MPV_PATH) {
         return {
             command: process.env.MPV_PATH,
             source: 'MPV_PATH',
             exists: fs.existsSync(process.env.MPV_PATH)
         };
+    }
+
+    // The copies below are Windows builds; elsewhere MPV comes from the system.
+    if (platform !== 'win32') {
+        return { command: 'mpv', source: 'PATH', exists: null };
     }
 
     const bundled = path.join(__dirname, '..', 'vendor', 'mpv', 'mpv.exe');
@@ -384,7 +398,7 @@ class MpvController extends EventEmitter {
             throw new Error('MPV executable was not found at ' + mpvPath.command);
         }
 
-        this.pipePath = '\\\\.\\pipe\\ckast-mpv-' + process.pid + '-' + Date.now();
+        this.pipePath = createIpcPath();
         const args = buildMpvArgs(this.pipePath);
 
         const mpvProcess = this.spawnProcess(mpvPath.command, args, {
@@ -431,8 +445,10 @@ class MpvController extends EventEmitter {
 
         try {
             await this.connectPipe();
+            this.removeSocketFile();
             await this.observeProperties();
         } catch (err) {
+            this.removeSocketFile();
             if (this.process === mpvProcess) {
                 this.process = null;
                 this.state.running = false;
@@ -450,6 +466,12 @@ class MpvController extends EventEmitter {
             }
             throw err;
         }
+    }
+
+    // An open connection outlives the file. Removing it at once means nothing
+    // is left behind, however CKast or MPV ends later.
+    removeSocketFile() {
+        if (process.platform !== 'win32') fs.rmSync(this.pipePath, { force: true });
     }
 
     connectPipe() {
@@ -620,6 +642,7 @@ class MpvController extends EventEmitter {
 
 module.exports = {
     buildMpvArgs,
+    createIpcPath,
     MpvController,
     normalizeAudioTracks,
     resolveMpvPath
