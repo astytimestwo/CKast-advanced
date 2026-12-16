@@ -19,6 +19,7 @@ function tempDir(name) {
 
 test('app paths keep settings and runtime files outside the installation', () => {
     const paths = createAppPaths({
+        platform: 'win32',
         appData: 'C:\\Users\\Example\\AppData\\Roaming',
         localAppData: 'C:\\Users\\Example\\AppData\\Local'
     });
@@ -68,18 +69,19 @@ test('library recursively finds movies, posters, and language subtitles', async 
 });
 
 test('library subtitle matching does not attach another movie subtitle', () => {
-    const movie = 'D:\\ckast_d\\Movie.mkv';
+    const root = path.resolve('ckast_d');
+    const movie = path.join(root, 'Movie.mkv');
     const subtitles = [
-        'D:\\ckast_d\\Movie.srt',
-        'D:\\ckast_d\\Movie.en.srt',
-        'D:\\ckast_d\\Movie Two.en.srt'
+        path.join(root, 'Movie.srt'),
+        path.join(root, 'Movie.en.srt'),
+        path.join(root, 'Movie Two.en.srt')
     ];
     assert.deepEqual(
         matchExternalSubtitles(movie, subtitles).map((item) => item.filePath),
         subtitles.slice(0, 2)
     );
-    assert.equal(isInsideRoot('D:\\ckast_d', 'D:\\ckast_d\\A\\Movie.mkv'), true);
-    assert.equal(isInsideRoot('D:\\ckast_d', 'D:\\other\\Movie.mkv'), false);
+    assert.equal(isInsideRoot(root, path.join(root, 'A', 'Movie.mkv')), true);
+    assert.equal(isInsideRoot(root, path.resolve('other', 'Movie.mkv')), false);
 });
 
 test('session store persists atomically and ignores corrupt JSON', () => {

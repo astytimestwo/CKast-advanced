@@ -158,7 +158,7 @@ test('shows the not-found help when no IP is saved, and retries on OK', () => {
     t.Laptop.openBrowser();
     assert.equal(t.xhrs.length, 0);
     assert.equal(t.list.children.length, 1);
-    assert.ok(t.list.children[0].innerHTML.includes('Laptop not found. Start CKast on the laptop (start-advanced.bat)'));
+    assert.ok(t.list.children[0].innerHTML.includes('Laptop not found. Start CKast on the laptop (start-advanced)'));
     assert.equal(t.remote.length, 1, 'Back works on the error screen');
     t.list.children[0].click();   // retry
     assert.equal(t.xhrs.length, 0);
@@ -169,7 +169,7 @@ test('shows the not-found help on XHR error or timeout, server error messages ot
     const t = load();
     t.Laptop.openBrowser();
     t.xhrs[0].onerror();
-    assert.ok(t.list.children[0].innerHTML.includes('Laptop not found. Start CKast on the laptop (start-advanced.bat)'));
+    assert.ok(t.list.children[0].innerHTML.includes('Laptop not found. Start CKast on the laptop (start-advanced)'));
     t.list.children[0].click();
     assert.equal(t.xhrs.length, 2);
     t.xhrs[1].ontimeout();

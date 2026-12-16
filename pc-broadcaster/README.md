@@ -5,6 +5,7 @@ This is the backend server that performs the heavy lifting for the CKast system.
 ## Prerequisites
 1. **Node.js** (v20.0 or higher).
 2. **FFmpeg**: Must be installed and registered in your Windows Environment Variables or PATH.
+   - Linux: `sudo apt install ffmpeg mpv` covers this and the next item.
    - Easiest installation via Windows terminal: `winget install Gyan.FFmpeg`
    - Verify by typing `ffmpeg -version` in your terminal.
 3. **MPV** for synced local-file playback with PC audio.
@@ -23,8 +24,11 @@ npm install
 ## Running the Server
 You have two options to bring your PC broadcast network online:
 
-The USB/network-player audio matcher uses `D:\ckast_d` as its media directory. Set
+The USB/network-player audio matcher uses `D:\ckast_d` as its media directory
+(`~/Videos/CKast` on Linux). Set
 `CKAST_MEDIA_DIR` before starting the server if you need to override that location.
+
+On Linux, run `./start-advanced.sh` from the repository root.
 
 ### Option A: The Automated Script (Recommended)
 Simply double click the `start.bat` file located inside this folder.

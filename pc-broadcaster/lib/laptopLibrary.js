@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Transform, pipeline } = require('stream');
+const { pathKey } = require('./pathKey');
 const {
     readAt,
     readEbmlElementAt,
@@ -512,7 +513,7 @@ function registerLaptopLibrary(app, options = {}) {
     const probeCache = new Map();
 
     function getMediaInfo(absolutePath, stat) {
-        const key = absolutePath.toLowerCase();
+        const key = pathKey(absolutePath);
         const cached = probeCache.get(key);
         if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.promise;
         const promise = probeMediaFile(absolutePath, stat.size).catch((err) => ({
@@ -527,7 +528,7 @@ function registerLaptopLibrary(app, options = {}) {
 
     // Matroska audio-strip plan, built once per file (reads the cues).
     function getStripPlan(absolutePath, stat, info) {
-        const cached = probeCache.get(absolutePath.toLowerCase());
+        const cached = probeCache.get(pathKey(absolutePath));
         if (!cached || cached.size !== stat.size || cached.mtimeMs !== stat.mtimeMs) {
             return Promise.resolve({ reason: 'file changed' });
         }

@@ -5,6 +5,11 @@ const { resolveFfmpegPath } = require('./fileVideoStreamer');
 
 const DEFAULT_WATCHDOG_MS = 5000;
 
+// ddagrab records through the Windows Desktop Duplication API.
+function assertDesktopCaptureSupported(platform = process.platform) {
+    if (platform !== 'win32') throw new Error('Desktop mirroring only works on Windows. Movies play normally.');
+}
+
 function buildDesktopFfmpegArgs() {
     return [
         '-probesize', '42M',
@@ -182,6 +187,7 @@ class DesktopCapture extends EventEmitter {
 }
 
 module.exports = {
+    assertDesktopCaptureSupported,
     buildDesktopFfmpegArgs,
     DesktopCapture
 };
