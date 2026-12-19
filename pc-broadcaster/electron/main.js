@@ -2,6 +2,7 @@
 // The CKast desktop window. The real service lives in backend.js; with
 // CKAST_DEMO set, demoBackend.js feeds the same window made-up states.
 
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {
@@ -20,6 +21,7 @@ const {
 const { registerDesktopIpc } = require('./ipcHandlers');
 const { createAppProtocolHandler } = require('./appProtocol');
 const { demoScenario } = require('../lib/desktopPlatform');
+const { createAppPaths } = require('../lib/appPaths');
 
 if (require('electron-squirrel-startup')) app.quit();
 
@@ -31,8 +33,19 @@ const STATUS_INTERVAL_MS = 500;
 const WINDOW_COLORS = { background: '#121110', symbols: '#b9b1a5' };
 const ASSETS = path.join(__dirname, 'assets');
 
-// Demo mode never touches the real Electron profile.
-if (DEMO) app.setPath('userData', path.join(os.tmpdir(), 'ckast-demo-profile'));
+// Demo mode never touches the real Electron profile. On Linux, Chromium's
+// own caches go with CKast's in ~/.cache/CKast rather than under ~/.config.
+if (DEMO) {
+    app.setPath('userData', path.join(os.tmpdir(), 'ckast-demo-profile'));
+} else if (process.platform === 'linux') {
+    try {
+        const sessionData = path.join(createAppPaths({ platform: 'linux' }).runtimeDir, 'electron');
+        fs.mkdirSync(sessionData, { recursive: true }); // setPath refuses a folder that does not exist
+        app.setPath('sessionData', sessionData);
+    } catch (_err) {
+        // Electron's default (under ~/.config) still works.
+    }
+}
 
 protocol.registerSchemesAsPrivileged([
     {

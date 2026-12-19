@@ -78,7 +78,8 @@ function createAppProtocolHandler({ rendererRoot, artworkPath, readFile }) {
         let url;
         try { url = new URL(request.url); } catch (_) { return notFound(); }
         if (url.hostname === 'media') {
-            const id = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+            let id = '';
+            try { id = decodeURIComponent(url.pathname).replace(/^\/+/, ''); } catch (_) { return notFound(); }
             const file = id ? artworkPath(id) : null;
             return file && contentTypeFor(file) ? fileResponse(file, readFile) : notFound();
         }

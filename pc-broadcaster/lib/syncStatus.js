@@ -126,7 +126,9 @@ function createSyncStatus({ now = Date.now, reconnectWindowMs = RECONNECT_WINDOW
         if (socket) state = 'connected';
         else if (lastDrop && current - lastDrop.at < reconnectWindowMs) state = 'reconnecting';
 
-        const movie = intent && intent.state !== 'stopped' && intent.file ? {
+        // Once the reconnect window has passed, the TV is gone: no movie. The
+        // intent is still kept, since a returning TV replays it anyway.
+        const movie = state !== 'waiting' && intent && intent.state !== 'stopped' && intent.file ? {
             file: intent.file,
             name: displayName(intent.file),
             mediaId: intent.mediaId,

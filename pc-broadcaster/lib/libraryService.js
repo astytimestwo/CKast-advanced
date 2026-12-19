@@ -196,6 +196,14 @@ class LibraryService extends EventEmitter {
                 clearTimeout(this.watchTimer);
                 this.watchTimer = setTimeout(() => this.scan(), 750);
             });
+            // An unplugged drive or a deleted folder ends the watch; it must
+            // not become an uncaught error in the desktop app.
+            this.watcher.on('error', (err) => {
+                this.stopWatching();
+                this.error = 'Stopped watching the movie folder: ' + err.message;
+                this.revision++;
+                this.emit('changed', this.getSnapshot());
+            });
         } catch (err) {
             this.error = err.message;
         }

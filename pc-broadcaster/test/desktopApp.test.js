@@ -17,7 +17,7 @@ const backendSource = read('electron/backend.js');
 
 const { assertTrustedSender, registerDesktopIpc, REQUEST_CHANNELS, PUSH_CHANNELS } = require('../electron/ipcHandlers');
 const { CONTENT_SECURITY_POLICY, createAppProtocolHandler, resolveRendererFile, contentTypeFor } = require('../electron/appProtocol');
-const { chooseLibraryRoot, demoScenario, desktopPathOptions, pickPlayer, probePortOwner, usesManagedTools } = require('../lib/desktopPlatform');
+const { chooseLibraryRoot, createSerialQueue, demoScenario, desktopPathOptions, pickPlayer, probePortOwner, usesManagedTools } = require('../lib/desktopPlatform');
 const { checkSystemTools, findOnPath, linuxInstallHint, managedToolsStatus } = require('../lib/systemTools');
 const { lanAddresses } = require('../lib/networkAddresses');
 const { desktopEntry, quoteExecArgument, setLinuxAutostart, isLinuxAutostartEnabled } = require('../lib/linuxAutostart');
@@ -110,7 +110,11 @@ test('ckast://app serves only the renderer folder, with a strict policy on every
     assert.equal(page.status, 200);
     assert.equal(page.headers.get('content-type'), 'text/html; charset=utf-8');
     assert.equal(page.headers.get('content-security-policy'), CONTENT_SECURITY_POLICY);
-    assert.equal((await handler({ url: 'ckast://app/../package.json' })).status, 404);
+    // A slash that the URL parser leaves encoded reaches the traversal guard itself.
+    assert.equal(new URL('ckast://app/..%2fpackage.json').pathname, '/..%2fpackage.json');
+    assert.equal((await handler({ url: 'ckast://app/..%2fpackage.json' })).status, 404);
+    assert.equal((await handler({ url: 'ckast://app/%E0%A4%A' })).status, 404);
+    assert.equal((await handler({ url: 'ckast://media/%E0%A4%A' })).status, 404);
     assert.equal((await handler({ url: 'ckast://elsewhere/index.html' })).status, 404);
     const poster = await handler({ url: 'ckast://media/movie-1?v=3' });
     assert.equal(poster.status, 200);
@@ -151,12 +155,33 @@ test('only Windows downloads its own MPV and FFmpeg; Linux leaves MPV_PATH alone
 });
 
 test('the movie folder is the app’s choice, then the service’s variables, then the default', () => {
-    assert.equal(chooseLibraryRoot({ libraryRoot: '/m/chosen' }, { CKAST_MEDIA_DIR: '/m/env' }, '/m/default'), '/m/chosen');
-    assert.equal(chooseLibraryRoot({}, { CKAST_MEDIA_DIR: '/m/env', CKAST_LIBRARY_DIR: '/m/lib' }, '/m/default'), '/m/env');
-    assert.equal(chooseLibraryRoot({}, { CKAST_LIBRARY_DIR: '/m/lib' }, '/m/default'), '/m/lib');
-    assert.equal(chooseLibraryRoot({}, {}, '/m/default'), '/m/default');
+    assert.equal(chooseLibraryRoot({ movieFolder: '/m/chosen' }, { CKAST_MEDIA_DIR: '/m/env' }, '/m/default'), path.resolve('/m/chosen'));
+    assert.equal(chooseLibraryRoot({}, { CKAST_MEDIA_DIR: '/m/env', CKAST_LIBRARY_DIR: '/m/lib' }, '/m/default'), path.resolve('/m/env'));
+    assert.equal(chooseLibraryRoot({}, { CKAST_LIBRARY_DIR: '/m/lib' }, '/m/default'), path.resolve('/m/lib'));
+    assert.equal(chooseLibraryRoot({}, {}, '/m/default'), path.resolve('/m/default'));
+    // The old app's libraryRoot only fed its own list; it never moves the folder the TV is matched against.
+    assert.equal(chooseLibraryRoot({ libraryRoot: '/old/app/choice' }, {}, '/m/default'), path.resolve('/m/default'));
     assert.match(backendSource, /env\.CKAST_MEDIA_DIR = libraryRoot;[\s\S]*require\('\.\.\/server'\)/);
-    assert.match(backendSource, /actions\.setMediaRoot\(folder\)/);
+    assert.match(backendSource, /actions\.setMediaRoot\(folder\);[\s\S]*savePreferences\(\{ movieFolder: folder \}\)/);
+});
+
+test('lip-sync changes run one after another, even when sent together', async () => {
+    const queue = createSerialQueue();
+    let delay = 0;
+    const order = [];
+    // A nudge reads the confirmed delay, waits for MPV, then writes it back.
+    const nudge = (step, wait) => queue(async () => {
+        const base = delay;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        delay = base + step;
+        order.push(step);
+        return delay;
+    });
+    const results = await Promise.all([nudge(10, 30), nudge(10, 5), nudge(-50, 1)]);
+    assert.deepEqual(order, [10, 10, -50]);
+    assert.deepEqual(results, [10, 20, -30]);
+    await assert.rejects(queue(async () => { throw new Error('MPV is not running'); }), /MPV is not running/);
+    assert.equal(await queue(async () => 'still running'), 'still running');
 });
 
 test('demo mode is chosen by CKAST_DEMO', () => {

@@ -41,6 +41,24 @@ test('the link reads waiting, connected, reconnecting and waiting again', () => 
     assert.equal(status.getStatus().state, 'waiting');
 });
 
+test('a TV gone past the reconnect window shows no movie; it comes back when the TV does', () => {
+    const now = clock();
+    const status = createSyncStatus({ now });
+    status.attach(tv, request);
+    status.observe(tv, { type: 'play', intent: intent(1) });
+    status.observeReply(tv, { type: 'intent_ack', clientId: 'tv-1', revision: 1 });
+    status.detach(tv);
+    assert.equal(status.getStatus().movie.name, 'Salt.and.Tide.2023.1080p.mkv');
+    now.advance(RECONNECT_WINDOW_MS + 1);
+    assert.equal(status.getStatus().movie, null);
+    assert.equal(status.getStatus().laptop, null);
+    const again = { readyState: 1 };
+    status.attach(again, request);
+    status.observe(again, { type: 'sync_state', intent: intent(1) });
+    assert.equal(status.getStatus().movie.name, 'Salt.and.Tide.2023.1080p.mkv');
+    assert.equal(status.getStatus().laptop.state, 'found');
+});
+
 test('the latest intent names the movie; older revisions and other sockets are ignored', () => {
     const now = clock();
     const status = createSyncStatus({ now });

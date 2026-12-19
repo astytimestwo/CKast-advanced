@@ -188,6 +188,10 @@ test('now playing names the movie, moves its position only while it plays and sa
 
     assert.equal(model.nowPlaying(status()).phase, 'idle');
     assert.equal(model.nowPlaying(status({ tv: { state: 'waiting', everConnected: false } })).phase, 'waiting');
+    // A TV that left long ago is not still "playing", whatever its last movie was.
+    const gone = playing({ tv: { ...playing().tv, state: 'waiting' } });
+    assert.equal(model.nowPlaying(gone, now).phase, 'waiting');
+    assert.equal(model.gate(gone, now).mode, 'leader');
 });
 
 test('a missing laptop file is explained kindly, and two candidates are listed relative to the folder', async () => {

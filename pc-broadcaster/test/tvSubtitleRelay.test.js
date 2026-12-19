@@ -308,3 +308,23 @@ test('an older TV app that never announces keyed tracks gets no automatic subtit
     assert.equal(sent[0].select, false);
     assert.deepEqual(asked, ['movie.mkv']);
 });
+
+test('the confirmed subtitle delay survives a reconnect to the same movie, and resets for a new one', async t => {
+    const h = setup(t);
+    const delay = h.relay.setDelay(2);
+    await until(() => h.sent.length);
+    h.relay.receive(h.socket, { type: 'subtitle_ack', id: h.sent[0].id });
+    assert.deepEqual(await delay, { delaySeconds: 2 });
+
+    // Wi-Fi drops; the TV keeps its delay and replays the same movie.
+    const again = { readyState: 1, send: data => h.sent.push(JSON.parse(data)) };
+    h.relay.detach(h.socket);
+    assert.equal(h.relay.getStatus().movie, null);
+    h.relay.attach(again);
+    h.relay.receive(again, { intent: movie });
+    assert.equal(h.relay.getStatus().delaySeconds, 2);
+
+    // A new movie on the TV starts untimed.
+    h.relay.receive(again, { intent: { ...movie, mediaId: 'movie-2', file: 'next.mkv' } });
+    assert.equal(h.relay.getStatus().delaySeconds, 0);
+});

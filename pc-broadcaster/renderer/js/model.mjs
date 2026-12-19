@@ -145,6 +145,7 @@ export function nowPlaying(status, now = Date.now()) {
     const tv = tvOf(status);
     const blocked = service(status).blocked;
     if (blocked) return { phase: 'offline' };
+    if (tv.state === 'waiting') return { phase: 'waiting', everConnected: tv.everConnected };
     if (!tv.movie) {
         if (tv.state === 'connected') return { phase: 'idle' };
         if (tv.state === 'reconnecting') return { phase: 'reconnecting' };

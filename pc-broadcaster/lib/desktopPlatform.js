@@ -23,10 +23,12 @@ function usesManagedTools(platform = process.platform) {
     return platform === 'win32';
 }
 
-// The movie folder: the one chosen in the app, then the service's own
-// environment variables, then the platform default.
+// The movie folder: the one chosen in this app's Settings, then the
+// service's own environment variables, then the platform default. The old
+// app's libraryRoot only fed its own list, so it is not adopted silently as
+// the folder the TV's movies are matched against.
 function chooseLibraryRoot(preferences = {}, env = process.env, fallback) {
-    return path.resolve(preferences.libraryRoot || env.CKAST_MEDIA_DIR || env.CKAST_LIBRARY_DIR || fallback);
+    return path.resolve(preferences.movieFolder || env.CKAST_MEDIA_DIR || env.CKAST_LIBRARY_DIR || fallback);
 }
 
 // Who holds the port when CKast cannot listen: another CKast (usually
@@ -47,6 +49,18 @@ function probePortOwner(port, { host = '127.0.0.1', timeoutMs = 1500 } = {}) {
         request.on('timeout', () => request.destroy());
         request.on('error', () => finish('other'));
     });
+}
+
+// Runs async jobs one after another, in the order they were asked for.
+// Lip-sync nudges start from the delay MPV confirmed, so two in flight at
+// once would otherwise lose a step.
+function createSerialQueue() {
+    let tail = Promise.resolve();
+    return (job) => {
+        const run = tail.then(job);
+        tail = run.catch(() => {});
+        return run;
+    };
 }
 
 // CKAST_DEMO=1 (or a scenario name) runs the window on made-up data.
@@ -78,4 +92,4 @@ function pickPlayer(player = {}) {
     };
 }
 
-module.exports = { chooseLibraryRoot, demoScenario, desktopPathOptions, pickPlayer, probePortOwner, usesManagedTools };
+module.exports = { chooseLibraryRoot, createSerialQueue, demoScenario, desktopPathOptions, pickPlayer, probePortOwner, usesManagedTools };

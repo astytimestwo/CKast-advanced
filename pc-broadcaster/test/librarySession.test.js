@@ -185,3 +185,21 @@ test('FFmpeg uses a permanent tagged publisher archive with its pinned digest', 
     assert.equal(entry.sha256, 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673');
     assert.ok(!(entry.fallbacks || []).some(source => source.url.includes('/autobuild-')));
 });
+
+test('a movie folder that disappears ends the watch without an uncaught error', async () => {
+    const { LibraryService } = require('../lib/libraryService');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ckast-watch-'));
+    const library = new LibraryService({ root, metadataLoader: async () => ({ duration: 1, video: [], audio: [], subtitles: [] }) });
+    try {
+        library.startWatching();
+        assert.ok(library.watcher);
+        const changed = new Promise((resolve) => library.once('changed', resolve));
+        library.watcher.emit('error', new Error('ENOENT: folder gone'));
+        const snapshot = await changed;
+        assert.equal(library.watcher, null);
+        assert.match(snapshot.error, /Stopped watching the movie folder: ENOENT/);
+    } finally {
+        library.stopWatching();
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});

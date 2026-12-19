@@ -15,7 +15,7 @@ const { setLinuxAutostart } = require('../lib/linuxAutostart');
 const { publicLibrary, publicLibraryItem, findLibraryMovie } = require('../lib/libraryView');
 const { resolveMaxMbps } = require('../lib/laptopLibrary');
 const {
-    chooseLibraryRoot, desktopPathOptions, pickPlayer, probePortOwner, usesManagedTools
+    chooseLibraryRoot, createSerialQueue, desktopPathOptions, pickPlayer, probePortOwner, usesManagedTools
 } = require('../lib/desktopPlatform');
 
 const MAX_COPY_LENGTH = 4000;
@@ -34,7 +34,7 @@ function createBackend({ app, dialog, shell, clipboard, getWindow, platform = pr
     const basePaths = ensureAppPaths(createAppPaths(pathOptions));
     const settingsStore = new SessionStore(basePaths.settingsFile);
     let preferences = mergeSettings(settingsStore.load() || {}, {});
-    const usingDefaultFolder = !preferences.libraryRoot && !env.CKAST_MEDIA_DIR && !env.CKAST_LIBRARY_DIR;
+    const usingDefaultFolder = !preferences.movieFolder && !env.CKAST_MEDIA_DIR && !env.CKAST_LIBRARY_DIR;
     const libraryRoot = chooseLibraryRoot(preferences, env, basePaths.libraryRoot);
     const appPaths = ensureAppPaths(createAppPaths({ ...pathOptions, libraryRoot }));
     // start-advanced.sh creates the default folder too; a chosen folder that
@@ -156,6 +156,9 @@ function createBackend({ app, dialog, shell, clipboard, getWindow, platform = pr
         };
     }
 
+    // Lip-sync changes run one after another (see createSerialQueue).
+    const inOrder = createSerialQueue();
+
     const services = {
         getState,
         retryService: () => startService(),
@@ -167,12 +170,12 @@ function createBackend({ app, dialog, shell, clipboard, getWindow, platform = pr
         },
         setAudioDelay: async (delaySeconds) => {
             const seconds = finiteNumber(delaySeconds, 'Lip sync');
-            return pickPlayer((await actions.setAudioDelay({ delaySeconds: seconds })).player);
+            return inOrder(async () => pickPlayer((await actions.setAudioDelay({ delaySeconds: seconds })).player));
         },
         nudgeAudioDelay: async (deltaSeconds) => {
             const delta = finiteNumber(deltaSeconds, 'Lip sync step');
             if (Math.abs(delta) > 1) throw new Error('Lip sync moves at most one second at a time.');
-            return pickPlayer((await actions.nudgeAudioDelay({ deltaSeconds: delta })).player);
+            return inOrder(async () => pickPlayer((await actions.nudgeAudioDelay({ deltaSeconds: delta })).player));
         },
         chooseAndSendSubtitle: async () => {
             const result = await dialog.showOpenDialog(getWindow(), {
@@ -201,7 +204,7 @@ function createBackend({ app, dialog, shell, clipboard, getWindow, platform = pr
             const folder = path.resolve(result.filePaths[0]);
             library.setRoot(folder);
             actions.setMediaRoot(folder);
-            savePreferences({ libraryRoot: folder });
+            savePreferences({ movieFolder: folder });
             emit('library');
             scanAndWatch().catch(() => emit('library'));
             return libraryView();
