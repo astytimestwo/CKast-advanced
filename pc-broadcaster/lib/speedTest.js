@@ -48,8 +48,47 @@ pull(12, 1, function (single) {
 });
 </script></body></html>`;
 
-function registerSpeedTest(app, { log = () => {} } = {}) {
+// What the desktop app shows: whether the TV is testing right now and the
+// latest result it reported. Only watches the routes; the test is unchanged.
+const TEST_WINDOW_MS = 90 * 1000; // the page needs about 25 s; allow a slow start
+
+function createSpeedTestStatus(now = Date.now) {
+    let pageOpenedAt = null, pageFrom = '';
+    let active = 0, peak = 0, lastDataAt = null;
+    let result = null;
+    return {
+        pageOpened(from) { pageOpenedAt = now(); pageFrom = from; peak = 0; },
+        dataStarted() { active += 1; peak = Math.max(peak, active); lastDataAt = now(); },
+        dataEnded() { active = Math.max(0, active - 1); lastDataAt = now(); },
+        resultReceived(single, multi, from) {
+            result = { singleMbps: single, multiMbps: multi, at: now(), from };
+            pageOpenedAt = null;
+        },
+        getStatus() {
+            const current = now();
+            const testing = active > 0 || (pageOpenedAt !== null && current - pageOpenedAt < TEST_WINDOW_MS &&
+                (lastDataAt === null || current - lastDataAt < 30000));
+            return {
+                testing,
+                connections: active,
+                multiConnection: testing && peak > 1,
+                startedAt: testing ? pageOpenedAt : null,
+                from: testing ? pageFrom : '',
+                result: result ? { ...result } : null
+            };
+        }
+    };
+}
+
+function remoteOf(req) {
+    const address = String((req.socket && req.socket.remoteAddress) || '');
+    return address.startsWith('::ffff:') ? address.slice(7) : address;
+}
+
+function registerSpeedTest(app, { log = () => {}, now = Date.now } = {}) {
+    const status = createSpeedTestStatus(now);
     app.get('/speedtest', (req, res) => {
+        status.pageOpened(remoteOf(req));
         res.setHeader('Cache-Control', 'no-store');
         res.type('html').send(PAGE);
     });
@@ -58,6 +97,7 @@ function registerSpeedTest(app, { log = () => {} } = {}) {
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Content-Length', String(mb * CHUNK.length));
+        status.dataStarted();
         let sent = 0;
         const write = () => {
             while (sent < mb) {
@@ -66,7 +106,7 @@ function registerSpeedTest(app, { log = () => {} } = {}) {
             }
             res.end();
         };
-        res.on('close', () => { sent = mb; });
+        res.on('close', () => { sent = mb; status.dataEnded(); });
         write();
     });
     // server.js parses JSON bodies globally (express.json).
@@ -74,9 +114,11 @@ function registerSpeedTest(app, { log = () => {} } = {}) {
         const { single, multi } = req.body || {};
         if (Number.isFinite(single) && Number.isFinite(multi)) {
             log(`[Speed test] TV received ${single.toFixed(1)} Mbps on 1 connection, ${multi.toFixed(1)} Mbps on 4`);
+            status.resultReceived(single, multi, remoteOf(req));
         }
         res.status(204).end();
     });
+    return { getStatus: () => status.getStatus() };
 }
 
-module.exports = { registerSpeedTest };
+module.exports = { registerSpeedTest, createSpeedTestStatus };

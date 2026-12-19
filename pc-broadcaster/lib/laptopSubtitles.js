@@ -12,6 +12,10 @@ const { spawn } = require('node:child_process');
 
 const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
 const TEXT_CODECS = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
+// Subtitles stored as pictures (Blu-ray PGS, DVD/DVB bitmaps). They cannot be
+// turned into text, so they are only reported, never sent.
+const PICTURE_CODECS = new Set(['hdmv_pgs_subtitle', 'pgssub', 'dvd_subtitle', 'dvdsub', 'dvb_subtitle', 'dvbsub', 'xsub']);
+const MAX_FINDINGS = 64;
 const SIDECAR_EXTENSIONS = new Set(['.srt', '.ass', '.ssa', '.vtt']);
 const MAX_SIDECARS = 6;
 const MAX_WALK_DEPTH = 4;
@@ -131,6 +135,19 @@ const LANGUAGE_NAMES = { eng: 'English', hin: 'Hindi' };
 // of their language: the embedded one is timed to this exact file.
 const RANK = { 'eng:regular': 0, 'eng:sdh': 1, 'eng:side': 2, 'eng:forced': 3, 'hin:regular': 4, 'hin:side': 5, 'hin:sdh': 6, 'hin:forced': 6 };
 
+// Pure: ffprobe JSON → the picture-based subtitle streams, with their language.
+function pictureSubtitleStreams(probe) {
+    const streams = (probe && Array.isArray(probe.streams)) ? probe.streams : [];
+    return streams
+        .filter(stream => (!stream.codec_type || stream.codec_type === 'subtitle') &&
+            PICTURE_CODECS.has(String(stream.codec_name || '').toLowerCase()))
+        .map(stream => ({
+            index: stream.index,
+            codec: String(stream.codec_name || '').toLowerCase(),
+            lang: normalizeStreamLanguage(stream) || String((stream.tags && stream.tags.language) || '').toLowerCase() || null
+        }));
+}
+
 // Pure: ffprobe JSON → ordered, labelled embedded tracks to extract.
 function selectEmbeddedTracks(probe) {
     const streams = (probe && Array.isArray(probe.streams)) ? probe.streams : [];
@@ -190,6 +207,14 @@ function createLaptopSubtitles({
     if (typeof findLocalMatchingFile !== 'function') throw new TypeError('findLocalMatchingFile is required');
     if (!cacheDir) throw new TypeError('cacheDir is required');
     const extracting = new Map();
+    // What the last look at each TV movie found, for the desktop app.
+    const findings = new Map();
+    function noteFindings(fileName, entry) {
+        const key = path.basename(String(fileName).replace(/\\/g, '/')).toLowerCase();
+        findings.delete(key);
+        findings.set(key, entry);
+        if (findings.size > MAX_FINDINGS) findings.delete(findings.keys().next().value);
+    }
 
     async function probe(moviePath) {
         const result = await run(ffprobePath, ['-v', 'error', '-print_format', 'json', '-show_streams', '-select_streams', 's', moviePath], { maxBytes: 8 * 1024 * 1024 });
@@ -249,8 +274,10 @@ function createLaptopSubtitles({
         return loadExtracted(dir, selected);
     }
 
-    async function embeddedTracks(moviePath, info) {
-        const selected = selectEmbeddedTracks(await probe(moviePath));
+    async function embeddedTracks(moviePath, info, note) {
+        const probed = await probe(moviePath);
+        if (note) note.pictureStreams = pictureSubtitleStreams(probed);
+        const selected = selectEmbeddedTracks(probed);
         if (!selected.length) return [];
         const hash = crypto.createHash('sha1').update(path.resolve(moviePath) + '|' + info.size + '|' + info.mtimeMs).digest('hex');
         const dir = path.join(cacheDir, hash);
@@ -343,18 +370,28 @@ function createLaptopSubtitles({
         const moviePath = findLocalMatchingFile(fileName);
         if (!moviePath) { log('[Subtitles] No laptop copy of ' + fileName + '; no PC subtitles.'); return []; }
         const info = await fsp.stat(moviePath);
+        const note = { moviePath, pictureStreams: [], textTracks: 0, sidecars: 0 };
         const [embedded, sidecars] = await Promise.all([
-            embeddedTracks(moviePath, info).catch(err => { reportError('subtitle_embedded_failed', err); return []; }),
+            embeddedTracks(moviePath, info, note).catch(err => { reportError('subtitle_embedded_failed', err); return []; }),
             sidecarTracks(moviePath).catch(err => { reportError('subtitle_sidecar_failed', err); return []; })
         ]);
         const all = [...embedded, ...sidecars].sort((a, b) => a.rank - b.rank);
+        noteFindings(fileName, { ...note, textTracks: embedded.length, sidecars: sidecars.length, at: Date.now() });
         log('[Subtitles] ' + path.basename(moviePath) + ': ' + (all.map(track => track.label).join(', ') || 'no English/Hindi subtitles') + ' (' + (Date.now() - started) + ' ms)');
         return all.map(({ key, lang, label, name, text }) => ({ key, lang, label, name, text }));
     }
-    return { collect };
+    return {
+        collect,
+        // What collect() found for this TV file name last time, or null.
+        findingsFor(fileName) {
+            if (typeof fileName !== 'string' || !fileName) return null;
+            const entry = findings.get(path.basename(fileName.replace(/\\/g, '/')).toLowerCase());
+            return entry ? { ...entry, pictureStreams: entry.pictureStreams.map(stream => ({ ...stream })) } : null;
+        }
+    };
 }
 
 module.exports = {
-    createLaptopSubtitles, selectEmbeddedTracks, movieIdentity, matchesMovie,
+    createLaptopSubtitles, selectEmbeddedTracks, pictureSubtitleStreams, movieIdentity, matchesMovie,
     languageFromTokens, languageFromText, decodeSubtitle, MAX_SUBTITLE_BYTES
 };
