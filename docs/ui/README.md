@@ -56,6 +56,7 @@ The `tour` demo, captured as it runs: [1 waiting](tour-1-waiting.png), [2 the TV
 | [wifi-check-result.png](wifi-check-result.png) | "Your TV can stream about 31 Mbps", against the 25 Mbps limit |
 | [settings.png](settings.png) | Movie folder, launch at sign-in (off), playback tools, network, keyboard, about |
 | [settings-missing-tools.png](settings-missing-tools.png) | Playback tools missing, with the install command |
+| [windows-first-run.png](windows-first-run.png) | Windows without its playback tools yet: CKast offers to install them |
 | [windows-mirroring.png](windows-mirroring.png) | Mirroring, shown on Windows only |
 | [windows-settings.png](windows-settings.png) | Settings on Windows: CKast's own checked MPV and FFmpeg |
 | [1024x700/](1024x700) | Tonight, Library and Settings at the smallest window size |
