@@ -24,7 +24,10 @@ const SHOTS = {
         { file: 'port-8080-in-use.png', scenario: 'port-busy', route: 'tonight' },
         { file: 'port-8080-other-program.png', scenario: 'port-other', route: 'tonight' },
         { file: 'tonight-missing-tools.png', scenario: 'missing-tools', route: 'tonight' },
+        { file: 'tonight-keyboard-lip-sync.png', scenario: 'playing', route: 'tonight', keys: ['Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab', ']', ']'] },
+        { file: 'tonight-srt-sent.png', scenario: 'playing', route: 'tonight', script: "document.querySelector('.subs-tools .btn').click()", wait: 1500 },
         { file: 'library.png', scenario: 'playing', route: 'library' },
+        { file: 'library-keyboard.png', scenario: 'playing', route: 'library', keys: ['/', 'Down', 'Right'] },
         { file: 'library-play-from-usb.png', scenario: 'playing', route: 'library', script: FILTER('usb') },
         { file: 'library-movie-over-25-mbps.png', scenario: 'playing', route: 'library', script: OPEN_SHEET('dunes') },
         { file: 'library-movie-streams.png', scenario: 'playing', route: 'library', script: OPEN_SHEET('salt') },
@@ -111,6 +114,14 @@ async function captureDemo({ getWindow, backend, outputDir }) {
             await window.webContents.executeJavaScript(shot.script);
             await delay(700);
         }
+        for (const key of shot.keys || []) {
+            // Real key presses, so focus rings show as they do for keyboard users.
+            window.webContents.sendInputEvent({ type: 'keyDown', keyCode: key });
+            if (key.length === 1) window.webContents.sendInputEvent({ type: 'char', keyCode: key });
+            window.webContents.sendInputEvent({ type: 'keyUp', keyCode: key });
+            await delay(120);
+        }
+        if (shot.keys) await delay(600);
         await delay(shot.wait || 0);
         const image = await window.webContents.capturePage();
         const file = path.join(outputDir, shot.file);
