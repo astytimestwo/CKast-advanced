@@ -225,8 +225,7 @@ ol {
 }
 
 /* Keycaps for shortcuts. */
-kbd,
-.keycap {
+kbd {
     display: inline-grid;
     place-items: center;
     min-width: 20px;

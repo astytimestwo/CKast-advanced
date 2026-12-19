@@ -158,16 +158,19 @@ export function createLibrary(ctx) {
             notice.hidden = false;
             notice.className = 'callout';
             notice.dataset.tone = 'lamp';
-            const key = 'tools' + toolsView.command;
+            const key = 'tools' + toolsView.command + toolsView.managed;
             if (notice.dataset.key !== key) {
                 notice.dataset.key = key;
+                const action = toolsView.managed
+                    ? h('button', { class: 'btn primary', type: 'button', on: { click: () => ctx.run(() => ctx.bridge.tools.install(), { success: 'Playback tools are ready' }).then((next) => { if (next && next.items) ctx.setTools(next); }) } }, 'Install playback tools')
+                    : h('button', { class: 'btn', type: 'button', on: { click: () => ctx.run(() => ctx.bridge.tools.check()).then((next) => { if (next) ctx.setTools(next); }) } }, icon('refresh-cw'), 'Check again');
                 notice.replaceChildren(icon('triangle-alert'), h('div', {},
                     h('strong', {}, 'CKast needs FFprobe to read your movies'),
-                    'FFprobe comes with FFmpeg. Install it, then check again.',
+                    toolsView.managed ? 'It comes with the playback tools CKast installs once.' : 'FFprobe comes with FFmpeg. Install it, then check again.',
                     h('div', { class: 'callout-actions' },
                         toolsView.command ? h('div', { class: 'command' }, h('code', {}, toolsView.command),
                             h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Copy the command', on: { click: () => ctx.copy(toolsView.command, 'Command copied') } }, icon('copy'))) : null,
-                        h('button', { class: 'btn', type: 'button', on: { click: () => ctx.run(() => ctx.bridge.tools.check()).then((next) => { if (next) ctx.setTools(next); }) } }, icon('refresh-cw'), 'Check again'))));
+                        action)));
             }
             return true;
         }

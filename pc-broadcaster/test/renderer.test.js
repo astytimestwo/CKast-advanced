@@ -377,6 +377,9 @@ test('missing playback tools say what is blocked and how to install them', async
     assert.equal(view.command, 'sudo apt install mpv ffmpeg');
     assert.equal(view.rows[2].detail, 'Not found at FFPROBE_PATH');
     assert.equal(model.joinList(['MPV', 'FFmpeg', 'FFprobe']), 'MPV, FFmpeg and FFprobe');
+    assert.equal(model.missingToolsSentence(view), 'MPV plays the movie’s sound; FFprobe reads movies and subtitles. Install them once, then press play on the TV.');
+    const onlyProbe = model.tools({ items: [{ id: 'mpv', label: 'MPV', found: true }, { id: 'ffmpeg', label: 'FFmpeg', found: true }, { id: 'ffprobe', label: 'FFprobe', found: false }] });
+    assert.equal(model.missingToolsSentence(onlyProbe), 'FFprobe reads movies and subtitles. Install it once, then check again.');
 });
 
 // ------------------------------------------------------------ demo mode

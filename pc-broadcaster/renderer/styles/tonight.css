@@ -93,13 +93,6 @@
     line-height: 24px;
 }
 
-.hero-row {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 24px;
-}
-
 /* The address to type into the TV, large enough to read from the sofa. */
 .address-card {
     display: grid;
@@ -239,11 +232,6 @@
 
 .gate-sound .wave {
     fill: rgb(236 230 218 / 0.46);
-}
-
-.gate-sound .marks {
-    stroke: rgb(236 230 218 / 0.3);
-    stroke-width: 1;
 }
 
 .gate[data-sound='silent'] .gate-sound,

@@ -508,6 +508,16 @@ export function tools(toolsStatus) {
     };
 }
 
+// What the missing tools do, in one sentence, for the banner.
+export function missingToolsSentence(view) {
+    const parts = [];
+    if (view.soundBlocked) parts.push('MPV plays the movie’s sound');
+    const readers = view.missingLabels.filter((label) => label !== 'MPV');
+    if (readers.length) parts.push(joinList(readers) + (readers.length === 1 ? ' reads' : ' read') + ' movies and subtitles');
+    const count = view.missingLabels.length;
+    return parts.join('; ') + '. Install ' + (count === 1 ? 'it' : 'them') + ' once' + (view.soundBlocked ? ', then press play on the TV.' : ', then check again.');
+}
+
 export function joinList(items) {
     if (items.length <= 1) return items.join('');
     return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];

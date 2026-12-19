@@ -40,6 +40,7 @@ const SHOTS = {
         { file: 'settings-missing-tools.png', scenario: 'missing-tools', route: 'settings' }
     ],
     windows: [
+        { file: 'windows-first-run.png', scenario: 'missing-tools', route: 'tonight' },
         { file: 'windows-mirroring.png', scenario: 'connected', route: 'mirror' },
         { file: 'windows-settings.png', scenario: 'playing', route: 'settings' }
     ]

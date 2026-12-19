@@ -80,8 +80,9 @@ export function clear(element) {
 }
 
 // Keep a container's children in step with a list, by key: existing nodes
-// are updated in place (focus and running animations survive).
-export function syncList(container, items, keyOf, create, update) {
+// are updated in place (focus and running animations survive). onRemove
+// lets a caller stop what a node was running before it goes.
+export function syncList(container, items, keyOf, create, update, onRemove = null) {
     const existing = new Map();
     for (const child of container.children) existing.set(child.dataset.key, child);
     let index = 0;
@@ -98,7 +99,10 @@ export function syncList(container, items, keyOf, create, update) {
         if (at !== node) container.insertBefore(node, at || null);
         index += 1;
     }
-    for (const node of existing.values()) node.remove();
+    for (const node of existing.values()) {
+        if (onRemove) onRemove(node);
+        node.remove();
+    }
 }
 
 export function cssUrl(url) {

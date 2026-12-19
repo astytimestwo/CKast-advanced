@@ -177,7 +177,7 @@ export function createTonight(ctx) {
         const tools = model.tools(state.tools);
         // A missing MPV is already explained by the banner above.
         const visible = (playing.phase === 'movie' || playing.phase === 'reconnecting') && match &&
-            ['missing', 'ambiguous', 'failed'].includes(match.state) && !(match.state === 'failed' && tools.soundBlocked && !state.tools.managed);
+            ['missing', 'ambiguous', 'failed'].includes(match.state) && !(match.state === 'failed' && tools.soundBlocked);
         show(matchCallout, !!visible);
         if (!visible) { matchCallout.dataset.key = ''; return; }
         const key = match.state + '|' + match.detail + '|' + tools.soundBlocked;
@@ -208,19 +208,32 @@ export function createTonight(ctx) {
             h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Copy the command', on: { click: () => ctx.copy(command, 'Command copied') } }, icon('copy')));
     }
 
+    function renderManagedBanner(tools) {
+        // Windows: CKast downloads its own checked MPV and FFmpeg, once.
+        const key = 'managed|' + tools.working + '|' + Math.round(tools.progress * 100) + '|' + (tools.error || '');
+        if (banner.dataset.key === key) return;
+        banner.dataset.key = key;
+        const install = h('button', { class: 'btn primary', type: 'button', disabled: tools.working, on: { click: () => ctx.run(() => ctx.bridge.tools.install(), { success: 'Playback tools are ready' }).then((next) => { if (next && next.items) ctx.setTools(next); }) } },
+            tools.working ? 'Installing ' + Math.round(tools.progress * 100) + '%' : 'Install playback tools');
+        banner.replaceChildren(h('div', { class: 'callout', dataset: { tone: 'lamp' } }, icon('triangle-alert'), h('div', {},
+            h('strong', {}, 'CKast needs MPV and FFmpeg once'),
+            'They play the movie’s sound and read movies and subtitles. CKast downloads checked copies from their publishers; no admin rights needed.',
+            tools.error ? h('p', { class: 'meta' }, tools.error) : null,
+            h('div', { class: 'callout-actions' }, install))));
+    }
+
     function renderBanner(state) {
         const tools = model.tools(state.tools);
-        const visible = tools.soundBlocked && !state.tools.managed;
+        const visible = (tools.soundBlocked || tools.libraryBlocked) && (!state.tools.managed || !tools.ready);
         show(banner, visible);
         if (!visible) return;
+        if (state.tools.managed) { renderManagedBanner(tools); return; }
         const key = tools.missingLabels.join(',') + tools.command;
         if (banner.dataset.key === key) return;
         banner.dataset.key = key;
         banner.replaceChildren(h('div', { class: 'callout', dataset: { tone: 'lamp' } }, icon('triangle-alert'), h('div', {},
             h('strong', {}, 'This laptop is missing ' + model.joinList(tools.missingLabels)),
-            tools.missingLabels.length === 1
-                ? 'MPV plays the movie’s sound. Install it once, then press play on the TV.'
-                : 'MPV plays the movie’s sound; FFmpeg and FFprobe read movies and subtitles. Install them once, then press play on the TV.',
+            model.missingToolsSentence(tools),
             h('div', { class: 'callout-actions' },
                 tools.command ? commandBox(tools.command) : null,
                 h('button', { class: 'btn', type: 'button', on: { click: () => ctx.run(() => ctx.bridge.tools.check()).then((next) => { if (next) { ctx.setTools(next); ctx.toast(next.ready ? 'All playback tools found' : 'Still missing ' + model.joinList(model.tools(next).missingLabels), next.ready ? 'good' : 'bad'); } }) } }, icon('refresh-cw'), 'Check again'),
@@ -396,7 +409,10 @@ export function createTonight(ctx) {
 
     function renderSubtitles(state) {
         const view = model.subtitles(state.status, state.ui.manualSubtitle, state.tools);
-        syncList(tracks, view.tracks, (track) => track.key, trackRow, updateTrack);
+        syncList(tracks, view.tracks, (track) => track.key, trackRow, updateTrack, (row) => {
+            if (row._travel) row._travel.cancel();
+            trackStates.delete(row.dataset.key);
+        });
         show(subsEnds, view.tracks.length > 0);
         show(tracks, view.tracks.length > 0);
         const showMessage = view.mode !== 'tracks' && !!view.message;
