@@ -5,9 +5,9 @@ const express = require('express');
 const { registerDiscovery, startSyncHeartbeat } = require('../lib/syncLink');
 
 class FakeSocket extends EventEmitter {
-    constructor() { super(); this.readyState = 1; this.sent = []; this.pings = 0; this.terminated = false; }
+    constructor() { super(); this.readyState = 1; this.sent = []; this.pings = 0; this.pingData = []; this.terminated = false; }
     send(data, callback) { this.sent.push(JSON.parse(data)); if (callback) callback(); }
-    ping() { this.pings++; }
+    ping(data) { this.pings++; this.pingData.push(data); }
     terminate() { this.terminated = true; this.readyState = 3; this.emit('close'); }
 }
 
@@ -72,4 +72,14 @@ test('stop() cancels both timers', t => {
     stop();
     t.mock.timers.tick(30000);
     assert.equal(ws.sent.length, 0); assert.equal(ws.pings, 0); assert.equal(ws.terminated, false);
+});
+
+test('heartbeat pings carry a payload, so no empty frame is ever written', t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const ws = new FakeSocket();
+    const stop = startSyncHeartbeat(ws, { intervalMs: 2000, pingIntervalMs: 5000 });
+    t.mock.timers.tick(5000);
+    assert.equal(ws.pings, 1);
+    assert.ok(Buffer.isBuffer(ws.pingData[0]) && ws.pingData[0].length > 0);
+    stop();
 });
