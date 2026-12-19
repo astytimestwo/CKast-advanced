@@ -1,0 +1,356 @@
+/* The window: a quiet booth sidebar and the main view. */
+
+.shell {
+    display: grid;
+    grid-template-columns: var(--sidebar) minmax(0, 1fr);
+    height: 100%;
+}
+
+/* Sidebar --------------------------------------------------------------- */
+
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0 12px 16px;
+    border-right: 1px solid var(--line);
+    background: var(--ink-0);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: var(--titlebar);
+    margin-bottom: 20px;
+    padding: 0 8px;
+    -webkit-app-region: drag;
+    user-select: none;
+}
+
+html[data-platform='darwin'] .brand {
+    padding-left: 76px;
+}
+
+.brand-mark {
+    width: 22px;
+    height: 22px;
+    color: var(--text-1);
+}
+
+.brand-name {
+    font: 600 16px/1 var(--font-sans);
+    letter-spacing: 0.01em;
+}
+
+.brand-demo {
+    margin-left: auto;
+    color: var(--text-3);
+    font-size: 12px;
+}
+
+.nav {
+    display: grid;
+    gap: 2px;
+}
+
+.nav-link {
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    color: var(--text-2);
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.nav-link .icon {
+    color: var(--text-3);
+    transition: color var(--fast) var(--ease);
+}
+
+.nav-link:hover {
+    background: var(--ink-2);
+    color: var(--text-1);
+}
+
+.nav-link[aria-current='page'] {
+    background: var(--ink-3);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+    color: var(--text-1);
+}
+
+.nav-link[aria-current='page'] .icon {
+    color: var(--text-1);
+}
+
+.nav-count {
+    color: var(--text-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Settings needs attention (a playback tool is missing): a small dot. */
+.nav-alert {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--bad);
+}
+
+/* A movie is running on Tonight: a small lamp, not a badge. */
+.nav-live {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--lamp);
+}
+
+.sidebar-spacer {
+    flex: 1;
+}
+
+/* The booth card: always visible, readable from the sofa. */
+.booth {
+    display: grid;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--ink-2);
+}
+
+.booth-link {
+    display: grid;
+    grid-template-columns: 14px 1fr;
+    align-items: start;
+    gap: 10px;
+}
+
+.booth-title {
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 20px;
+}
+
+.booth-detail {
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+}
+
+.booth-divider {
+    height: 1px;
+    background: var(--line);
+}
+
+.booth-label {
+    color: var(--text-3);
+    font-size: 12px;
+    line-height: 16px;
+}
+
+.booth-address {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 24px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+}
+
+.booth-address .icon-btn {
+    width: 28px;
+    height: 28px;
+    margin-right: -6px;
+}
+
+/* The link lamp: a ring while waiting, a turning arc while reconnecting, a
+   lit dot once the TV is there. */
+.lamp {
+    position: relative;
+    width: 12px;
+    height: 12px;
+    margin-top: 4px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+.lamp[data-state='connected'] {
+    background: var(--lamp);
+    box-shadow: 0 0 0 3px var(--lamp-wash);
+}
+
+.lamp[data-state='reconnecting'],
+.lamp[data-state='starting'] {
+    box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+
+.lamp[data-state='reconnecting']::after,
+.lamp[data-state='starting']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(var(--lamp) 0 25%, transparent 25% 100%);
+    mask: radial-gradient(circle, transparent 3.6px, #000 4px);
+    animation: lamp-turn 1.4s linear infinite;
+}
+
+.lamp[data-state='starting']::after {
+    background: conic-gradient(var(--text-2) 0 25%, transparent 25% 100%);
+}
+
+.lamp[data-state='offline'] {
+    background: var(--bad);
+    box-shadow: none;
+}
+
+.lamp-strike {
+    position: absolute;
+    inset: -1px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px var(--lamp);
+    opacity: 0;
+    pointer-events: none;
+}
+
+@keyframes lamp-turn {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+/* Main ------------------------------------------------------------------ */
+
+.main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.titlebar {
+    flex: none;
+    height: var(--titlebar);
+    -webkit-app-region: drag;
+}
+
+.scroller {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-color: var(--ink-4) transparent;
+    scrollbar-gutter: stable;
+}
+
+.view {
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 8px var(--page-x) 40px;
+    view-transition-name: main-view;
+}
+
+.page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 24px;
+}
+
+.page-head .lede {
+    margin-top: 6px;
+}
+
+.page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* View transitions between sections: the old view fades, the new one rises. */
+::view-transition-old(main-view) {
+    animation: view-out var(--menu) var(--ease) both;
+}
+
+::view-transition-new(main-view) {
+    animation: view-in var(--enter) var(--ease) both;
+}
+
+@keyframes view-out {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes view-in {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+        animation: none !important;
+    }
+}
+
+/* Service stopped ------------------------------------------------------- */
+
+.blocked {
+    display: grid;
+    place-items: center;
+    min-height: calc(100vh - var(--titlebar) - 64px);
+}
+
+.blocked-card {
+    display: grid;
+    gap: 16px;
+    width: min(560px, 100%);
+    padding: 32px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--ink-2);
+}
+
+.blocked-card .icon {
+    width: 24px;
+    height: 24px;
+    color: var(--lamp);
+}
+
+.blocked-card h1 {
+    font: 500 24px/30px var(--font-sans);
+}
+
+.blocked-card p {
+    color: var(--text-2);
+    line-height: 22px;
+}
+
+.blocked-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+}
+
+.fatal {
+    padding: 48px;
+    color: var(--text-2);
+}

@@ -11,50 +11,43 @@ function subscribe(channel, callback) {
     return () => ipcRenderer.removeListener(channel, listener);
 }
 
+// The window's whole reach into CKast: named requests only, no generic
+// invoke or send, no Node.
 contextBridge.exposeInMainWorld('ckast', {
-    app: {
-        getStatus: () => invoke('app:get-status'),
-        getOverview: () => invoke('desktop:get-overview'),
-        onStatusChanged: (callback) => subscribe('app:status-changed', callback)
+    getState: () => invoke('app:get-state'),
+    onStatus: (callback) => subscribe('app:status', callback),
+    onLibrary: (callback) => subscribe('library:changed', callback),
+    onTools: (callback) => subscribe('tools:changed', callback),
+    service: {
+        retry: () => invoke('service:retry')
     },
-    setup: {
-        install: () => invoke('setup:install'),
-        onStatusChanged: (callback) => subscribe('setup:status-changed', callback)
+    player: {
+        stop: () => invoke('player:stop'),
+        setAudioTrack: (audioTrackId) => invoke('player:set-audio-track', { audioTrackId }),
+        setAudioDelay: (delaySeconds) => invoke('player:set-audio-delay', { delaySeconds }),
+        nudgeAudioDelay: (deltaSeconds) => invoke('player:nudge-audio-delay', { deltaSeconds })
+    },
+    subtitles: {
+        sendFile: () => invoke('subtitles:send-file'),
+        setDelay: (delaySeconds) => invoke('subtitles:set-delay', { delaySeconds })
     },
     library: {
-        get: () => invoke('library:get'),
         scan: () => invoke('library:scan'),
         chooseRoot: () => invoke('library:choose-root'),
-        open: (id) => invoke('library:open', { id }),
-        onChanged: (callback) => subscribe('library:changed', callback)
-    },
-    resume: {
-        get: () => invoke('resume:get'),
-        restore: () => invoke('resume:restore')
+        openRoot: () => invoke('library:open-root'),
+        reveal: (id) => invoke('library:reveal', { id })
     },
     settings: {
         setLaunchAtSignIn: (enabled) => invoke('settings:set-launch-at-sign-in', { enabled })
     },
-    player: {
-        open: (options) => invoke('player:open', options),
-        play: () => invoke('player:play'),
-        pause: () => invoke('player:pause'),
-        seek: (time, autoPlay) => invoke('player:seek', { time, autoPlay }),
-        setVolume: (volume) => invoke('player:set-volume', { volume }),
-        setAudioTrack: (audioTrackId) => invoke('player:set-audio-track', { audioTrackId }),
-        setAudioDelay: (delaySeconds) => invoke('player:set-audio-delay', { delaySeconds }),
-        stop: () => invoke('player:stop')
-    },
-    tv: {
-        chooseSubtitle: () => invoke('tv:choose-subtitle'),
-        startSynced: (options) => invoke('tv:start-synced', options),
-        stop: () => invoke('tv:stop'),
-        resync: () => invoke('tv:resync'),
-        setOptions: (options) => invoke('tv:set-options', options)
+    tools: {
+        check: () => invoke('tools:check'),
+        install: () => invoke('tools:install')
     },
     mirror: {
         start: () => invoke('mirror:start'),
         stop: () => invoke('mirror:stop'),
-        setLatency: (options) => invoke('mirror:set-latency', options)
-    }
+        setLatency: (targetSeconds) => invoke('mirror:set-latency', { targetSeconds })
+    },
+    copyText: (text) => invoke('app:copy-text', { text })
 });

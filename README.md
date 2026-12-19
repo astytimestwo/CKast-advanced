@@ -4,18 +4,18 @@ CKast is a local-network media system for Samsung Tizen TVs. The TV plays the vi
 
 ## Components
 
-- `pc-broadcaster/` — Node.js service (plus an Electron desktop app). It indexes local media and controls MPV for PC audio.
+- `pc-broadcaster/` — Node.js service plus the CKast desktop app (Electron, Windows and Linux). It indexes local media and controls MPV for PC audio.
 - `tizen-web-vlc/` — extended Tizen player for USB, SMB, and network media. Its CKast integration synchronizes locally played TV video with MPV audio on the PC through `/sync`.
 - `start-advanced.bat` (Windows) and `start-advanced.sh` (Linux) — start the Node service directly on port 8080. The default media directory is `D:\ckast_d` on Windows and `~/Videos/CKast` on Linux.
 
 ## Requirements
 
-- Windows 10 or later, or Linux. The Electron desktop application and desktop mirroring are Windows-only; playing movies in sync works on both.
+- Windows 10 or later, or Linux. The desktop app and playing movies in sync work on both; desktop mirroring is Windows-only.
 - Node.js 20 or 22 for development.
 - A Samsung Tizen TV and PC on the same trusted LAN.
 - Samsung's Tizen TV tooling or VS Code extension for building and signing TV packages.
 
-The Electron application downloads checksum-pinned MPV and FFmpeg builds during its first-run setup. When running only `server.js`, provide MPV, FFmpeg, and FFprobe through the documented environment variables or expected local paths.
+On Windows the desktop app downloads checksum-pinned MPV and FFmpeg builds during its first-run setup. On Linux it uses the MPV, FFmpeg and FFprobe installed on the system and shows the install command if one is missing. When running only `server.js`, provide MPV, FFmpeg, and FFprobe through the documented environment variables or expected local paths.
 
 ## Linux
 
@@ -39,6 +39,16 @@ CKAST_MEDIA_DIR=/path/to/movies ./start-advanced.sh
 
 The first start installs the Node packages. The script prints the laptop's addresses; enter the one on your home network in the TV app's settings if the TV does not find the laptop by itself. If a firewall is on, allow TCP port 8080 from your local network. `./open-subtitles.sh` opens the subtitle picker. Settings are kept in `~/.config/CKast` and the cache in `~/.cache/CKast`.
 
+Or use the desktop app instead of the script (it runs the same service):
+
+```bash
+cd pc-broadcaster
+npm ci
+npm start
+```
+
+Run one or the other: both need port 8080, the only port the TV looks on. If `./start-advanced.sh` is still running, the app says so and offers to try again once you stop it with Ctrl+C. Launch at sign-in is off unless you turn it on in Settings.
+
 ## Desktop development
 
 Install the exact dependencies and run the checks:
@@ -61,6 +71,19 @@ Or start only the local service:
 ```powershell
 npm run start:service
 ```
+
+### Demo mode and screenshots
+
+The desktop app can run on made-up data, with no TV, MPV or port 8080:
+
+```bash
+npm run demo                              # a 13-second movie night: waiting, connected, playing, subtitles landing
+CKAST_DEMO=picture-only npm start         # one state; see renderer/demo/demoEngine.mjs for all of them
+npm run demo:browser                      # the same window in a browser: http://127.0.0.1:5173/?demo=tour
+CKAST_DEMO=tour CKAST_DEMO_CAPTURE=../docs/ui npm start   # screenshot every state into docs/ui
+```
+
+The screenshots in [docs/ui](docs/ui/README.md) were taken this way.
 
 The service listens on all local interfaces at port 8080. Do not expose it to the public internet.
 
@@ -106,7 +129,7 @@ and press **Send to TV**. The page shows the VLC TV connection and movie, and
 confirms delivery. The page is available only on the PC running the server;
 you can close it after sending and continue using the TV remote normally.
 
-Alternatively, in the desktop app, open **Now Playing → TV app subtitles → Choose SRT for TV…**
+Alternatively, in the desktop app, open **Tonight → Subtitles on the TV → Send an SRT…**
 and select a local `.srt` file. The desktop confirms the filename and cue count
 only after the TV loads it. A matching PC audio file is not required for subtitle
 transfer, but the PC Audio connection must be established.

@@ -3,10 +3,11 @@ const path = require('node:path');
 const { MOVIE_EXTENSIONS } = require('./libraryService');
 const extensions = new Set([...MOVIE_EXTENSIONS, '.m4a', '.aac', '.mp3', '.flac', '.wav', '.opus']);
 
-// Exact filenames win across the whole library. Ambiguous names must not
-// silently play the wrong movie; symlinks cannot escape the configured roots.
-function findMatchingMedia(roots, target) {
-    if (typeof target !== 'string' || !target) return null;
+// Every file in the roots that could be the TV's movie: same name (exact),
+// or same name with another extension (alternate). Symlinks are skipped so
+// nothing outside the configured roots is reached.
+function findMatchingCandidates(roots, target) {
+    if (typeof target !== 'string' || !target) return { exact: [], alternate: [] };
     const name = path.basename(target.replace(/\\/g, '/')).toLowerCase();
     const stem = path.parse(name).name;
     const exact = [], alternate = [];
@@ -25,7 +26,25 @@ function findMatchingMedia(roots, target) {
         }
     }
     roots.forEach(visit);
-    const matches = [...new Set(exact.length ? exact : alternate)];
+    return { exact: [...new Set(exact)], alternate: [...new Set(alternate)] };
+}
+
+// Exact filenames win across the whole library. Ambiguous names must not
+// silently play the wrong movie; symlinks cannot escape the configured roots.
+function findMatchingMedia(roots, target) {
+    const { exact, alternate } = findMatchingCandidates(roots, target);
+    const matches = exact.length ? exact : alternate;
     return matches.length === 1 ? matches[0] : null;
 }
-module.exports = { findMatchingMedia };
+
+// Why a TV movie has no laptop copy, for the desktop app: nothing with that
+// name, or several files that all could be it.
+function explainMissingMatch(roots, target) {
+    const { exact, alternate } = findMatchingCandidates(roots, target);
+    const matches = exact.length ? exact : alternate;
+    if (matches.length > 1) return { reason: 'ambiguous', candidates: matches.slice(0, 5) };
+    if (matches.length === 1) return { reason: 'found', candidates: matches };
+    return { reason: 'none', candidates: [] };
+}
+
+module.exports = { findMatchingMedia, findMatchingCandidates, explainMissingMatch };

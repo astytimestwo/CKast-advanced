@@ -10,51 +10,48 @@ function assertTrustedSender(event) {
 function registerHandle(ipcMain, channel, handler) {
     ipcMain.handle(channel, async (event, payload) => {
         assertTrustedSender(event);
-        return handler(payload || {});
+        return handler(payload && typeof payload === 'object' ? payload : {});
     });
 }
 
-function registerCoreIpc(ipcMain, actions) {
-    registerHandle(ipcMain, 'app:get-status', () => actions.getStatus());
-    registerHandle(ipcMain, 'player:open', (payload) => actions.openMedia(payload));
-    registerHandle(ipcMain, 'player:play', () => actions.play());
-    registerHandle(ipcMain, 'player:pause', () => actions.pause());
-    registerHandle(ipcMain, 'player:seek', (payload) => actions.seek(payload));
-    registerHandle(ipcMain, 'player:set-volume', (payload) => actions.setVolume(payload));
-    registerHandle(ipcMain, 'player:set-audio-track', (payload) => actions.setAudioTrack(payload));
-    registerHandle(ipcMain, 'player:set-audio-delay', (payload) => actions.setAudioDelay(payload));
-    registerHandle(ipcMain, 'player:stop', () => actions.stopPlayer());
-    registerHandle(ipcMain, 'tv:start-synced', (payload) => actions.startTvVideo({
-        ...payload,
-        autoPlay: true
-    }));
-    registerHandle(ipcMain, 'tv:stop', () => actions.stopTvVideo());
-    registerHandle(ipcMain, 'tv:resync', () => actions.resyncTv());
-    registerHandle(ipcMain, 'tv:set-options', (payload) => actions.setStreamOptions(payload));
-    registerHandle(ipcMain, 'mirror:start', () => actions.startMirror());
-    registerHandle(ipcMain, 'mirror:stop', () => actions.stopMirror());
-    registerHandle(ipcMain, 'mirror:set-latency', (payload) => ({
-        fixedLatency: actions.applyFixedLatencyOptions(payload)
-    }));
-}
+// Every request the window can make, and nothing else. The old TV-stream
+// panel's channels (tv:start-synced, burn-in subtitles, quality, fit,
+// prebuffer, fixed latency) and the resume card are intentionally absent;
+// that server code stays but has no way in from the window.
+const REQUEST_CHANNELS = {
+    'app:get-state': (services) => services.getState(),
+    'service:retry': (services) => services.retryService(),
+    'player:stop': (services) => services.stopPlayer(),
+    'player:set-audio-track': (services, payload) => services.setAudioTrack(payload.audioTrackId),
+    'player:set-audio-delay': (services, payload) => services.setAudioDelay(payload.delaySeconds),
+    'player:nudge-audio-delay': (services, payload) => services.nudgeAudioDelay(payload.deltaSeconds),
+    'subtitles:send-file': (services) => services.chooseAndSendSubtitle(),
+    'subtitles:set-delay': (services, payload) => services.setSubtitleDelay(payload.delaySeconds),
+    'library:scan': (services) => services.scanLibrary(),
+    'library:choose-root': (services) => services.chooseLibraryRoot(),
+    'library:open-root': (services) => services.openLibraryRoot(),
+    'library:reveal': (services, payload) => services.revealLibraryItem(payload.id),
+    'settings:set-launch-at-sign-in': (services, payload) => services.setLaunchAtSignIn(payload.enabled),
+    'tools:check': (services) => services.checkTools(),
+    'tools:install': (services) => services.installTools(),
+    'mirror:start': (services) => services.startMirror(),
+    'mirror:stop': (services) => services.stopMirror(),
+    'mirror:set-latency': (services, payload) => services.setMirrorLatency(payload.targetSeconds),
+    'app:copy-text': (services, payload) => services.copyText(payload.text)
+};
+
+// What the main process pushes to the window.
+const PUSH_CHANNELS = ['app:status', 'library:changed', 'tools:changed'];
 
 function registerDesktopIpc(ipcMain, services) {
-    registerHandle(ipcMain, 'tv:choose-subtitle', () => services.chooseTvSubtitle());
-    registerHandle(ipcMain, 'desktop:get-overview', () => services.getOverview());
-    registerHandle(ipcMain, 'setup:install', () => services.installTools());
-    registerHandle(ipcMain, 'library:get', () => services.getLibrary());
-    registerHandle(ipcMain, 'library:scan', () => services.scanLibrary());
-    registerHandle(ipcMain, 'library:choose-root', () => services.chooseLibraryRoot());
-    registerHandle(ipcMain, 'library:open', (payload) => services.openLibraryItem(payload.id));
-    registerHandle(ipcMain, 'settings:set-launch-at-sign-in', (payload) => (
-        services.setLaunchAtSignIn(payload.enabled)
-    ));
-    registerHandle(ipcMain, 'resume:get', () => services.getResume());
-    registerHandle(ipcMain, 'resume:restore', () => services.restoreResume());
+    for (const [channel, call] of Object.entries(REQUEST_CHANNELS)) {
+        registerHandle(ipcMain, channel, (payload) => call(services, payload));
+    }
 }
 
 module.exports = {
     assertTrustedSender,
-    registerCoreIpc,
-    registerDesktopIpc
+    registerDesktopIpc,
+    PUSH_CHANNELS,
+    REQUEST_CHANNELS
 };

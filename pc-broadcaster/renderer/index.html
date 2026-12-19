@@ -1,86 +1,76 @@
 <!doctype html>
-<html lang='en'>
+<html lang="en" data-platform="linux">
 <head>
-  <meta charset='utf-8'>
-  <meta name='viewport' content='width=device-width,initial-scale=1'>
-  <meta http-equiv='Content-Security-Policy' content="default-src 'self' ckast:; img-src 'self' ckast: data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title>CKast</title>
-  <link rel='stylesheet' href='styles.css'>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' ckast:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="color-scheme" content="dark">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CKast</title>
+    <link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="styles/tokens.css">
+    <link rel="stylesheet" href="styles/base.css">
+    <link rel="stylesheet" href="styles/shell.css">
+    <link rel="stylesheet" href="styles/tonight.css">
+    <link rel="stylesheet" href="styles/library.css">
+    <link rel="stylesheet" href="styles/pages.css">
+    <script type="module" src="js/app.mjs"></script>
 </head>
 <body>
-<div class='titlebar'></div>
-<div class='shell'>
-  <aside>
-    <div class='brand'><b>✦</b> CKast</div>
-    <p class='nav-label'>Collection</p>
-    <button class='nav active' data-view='library-view'>▦ <span>Library</span></button>
-    <button class='nav' data-view='player-view'>▶ <span>Now Playing</span></button>
-    <p class='nav-label mirror-label'>Casting</p>
-    <button class='nav' data-view='mirror-view'>▣ <span>Screen Mirroring</span></button>
-    <div class='aside-bottom'>
-      <button class='nav' data-view='settings-view'>⚙ <span>Settings</span></button>
-      <div class='connection'><i id='tv-dot'></i><div><strong id='tv-state'>Waiting for TV</strong><small>Port 8080 · always ready</small></div></div>
-    </div>
-  </aside>
-  <main>
-    <section id='library-view' class='view active'>
-      <header class='split'>
-        <div><p class='eyebrow'>Your screening room</p><h1>Tonight’s collection.</h1><p class='lede'>Everything in your CKast folder, arranged and ready to play.</p></div>
-        <div class='buttons'><button id='choose-folder' class='button secondary'>Choose folder</button><button id='refresh-library' class='button primary'>Refresh library</button></div>
-      </header>
-      <article id='resume-card' class='resume hidden'>
-        <div><span class='badge coral'>Continue</span><p class='eyebrow pale'>Your last screening</p><h2 id='resume-title'>Resume movie</h2><p id='resume-meta'></p><button id='resume-button' class='button cream'>Resume, still paused</button></div>
-        <em>CK</em>
-      </article>
-      <div class='library-head'><div><h2>In the library</h2><p id='library-summary'>Scanning…</p></div><input id='library-search' type='search' placeholder='Search films'></div>
-      <div id='library-error' class='notice hidden'></div>
-      <div id='movie-grid' class='movie-grid'></div>
-      <div id='empty-library' class='empty hidden'><b>✦</b><h2>Your shelf is waiting.</h2><p>Place movies inside D:\ckast_d, then refresh. Nested folders, matching posters, and subtitles are discovered automatically.</p><button id='empty-choose-folder' class='button primary'>Choose another folder</button></div>
-    </section>
-
-    <section id='player-view' class='view'>
-      <header><p class='eyebrow'>Now playing</p><h1 id='player-page-title' class='player-title'>Nothing selected yet.</h1><p id='player-page-lede' class='lede'>Choose a film from Library to open its audio window and TV stream.</p></header>
-      <div class='player-stage'>
-        <div id='player-art' class='player-art'><div class='fallback'>CK</div><span id='player-state-badge' class='badge dark'>Paused</span></div>
-        <div class='console'>
-          <div class='console-label'><span>LOCAL AUDIO · MPV</span><span id='sync-state'>TV idle</span></div>
-          <div class='timeline'><span id='current-time'>0:00</span><input id='seek-slider' type='range' min='0' max='1' value='0' step='.1'><span id='duration-time'>0:00</span></div>
-          <div class='transport'><button id='pause-button'>Ⅱ</button><button id='play-button' class='main-play'>▶</button><button id='stop-button'>■</button><button id='resync-button' class='button dark-button'>Resync TV</button><button id='synced-play-button' class='button primary'>Synced play</button></div>
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <!-- A film frame with its optical soundtrack beside it: picture on the TV, sound from the laptop. -->
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8.75" y="4.75" width="11.5" height="14.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <path class="brand-sound" d="M4.5 3.75c1.5 1.3 1.5 2.45 0 3.75s-1.5 2.45 0 3.75 1.5 2.45 0 3.75-1.5 2.45 0 3.75" fill="none" stroke="#e9a94f" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <span class="brand-name">CKast</span>
+            <span class="brand-demo" id="brand-demo" hidden>Demo</span>
         </div>
-      </div>
-      <article class='control-card'><p class='eyebrow'>TV app subtitles</p><h2>Use an SRT from this PC</h2><p>Open a movie in the TV app and connect PC Audio in its settings. Subtitles appear with the TV’s normal styling.</p><button id='send-tv-subtitle' class='button secondary'>Choose SRT for TV…</button><p id='tv-subtitle-status' role='status'>Waiting for a TV movie.</p></article>
-      <div class='control-grid'>
-        <article class='control-card'><p class='eyebrow'>Listening</p><h2>PC audio</h2><label>Volume <span id='volume-value'>100%</span></label><input id='volume-slider' type='range' min='0' max='100' value='100'><label>Audio track</label><select id='audio-track'><option value=''>Default audio</option></select><label>Audio delay</label><input id='audio-delay' type='number' value='0' min='-2' max='10' step='.05'></article>
-        <article class='control-card'><p class='eyebrow'>Picture</p><h2>TV stream</h2><label>Quality</label><select id='bitrate'><option value='12000'>12 Mbps</option><option value='16000'>16 Mbps</option><option value='22000' selected>22 Mbps · recommended</option><option value='30000'>30 Mbps</option><option value='40000'>40 Mbps</option></select><label>Frame</label><select id='fit-mode'><option value='contain'>Fit entire frame</option><option value='cover'>Fill screen</option><option value='fill'>Stretch</option></select><label>Subtitles</label><select id='subtitle-track'><option value='off'>Off</option></select><label>Subtitle delay <span>seconds</span></label><input id='subtitle-delay' type='number' value='0' min='-10' max='10' step='.05'><small class='field-hint'>Positive values show subtitles later; negative values show them earlier.</small><button id='apply-stream-settings' class='button secondary'>Apply picture settings</button></article>
-      </div>
-    </section>
-    <section id='mirror-view' class='view'>
-      <header><p class='eyebrow'>A separate tool</p><h1>Mirror the room,<br>only when you need it.</h1><p class='lede'>Screen mirroring stays out of movie playback. Start it here for presentations or anything outside your library.</p></header>
-      <div class='mirror-band'>
-        <div class='mirror-art'><div>CK</div></div>
-        <div class='mirror-copy'><span id='mirror-badge' class='badge dark'>Not mirroring</span><h2>Your desktop,<br>sent to the TV.</h2><p>Movie playback is better through Library. Mirroring is intentionally isolated here so it never complicates your normal screening flow.</p><div class='buttons'><button id='start-mirror' class='button primary'>Start mirroring</button><button id='stop-mirror' class='button dark-button'>Stop</button></div></div>
-      </div>
-      <article class='latency'><div><p class='eyebrow'>Fine control</p><h2>Target latency</h2><p>Keep a stable buffer on the television.</p></div><div><input id='mirror-latency' type='number' min='.5' max='10' step='.1' value='2.5'><span> seconds </span><button id='apply-latency' class='button secondary'>Apply</button></div></article>
-    </section>
-
-    <section id='settings-view' class='view'>
-      <header><p class='eyebrow'>Preferences</p><h1>A quieter kind of setup.</h1><p class='lede'>CKast keeps the service invisible and the controls close at hand.</p></header>
-      <div class='settings'>
-        <article><div><h3>Movie library</h3><p id='library-root'>D:\ckast_d</p></div><button id='settings-choose-folder' class='button secondary'>Change folder</button></article>
-        <article><div><h3>TV service</h3><p>Runs invisibly on port 8080 whenever CKast is open.</p></div><span id='tv-service-status' class='status-text success'>Automatic</span></article>
-        <article><div><h3>Launch at sign-in</h3><p>Start CKast automatically after you sign in to Windows.</p></div><button id='launch-at-sign-in' class='button secondary toggle-button' aria-pressed='false'>Off</button></article>
-        <article><div><h3>Playback tools</h3><p>MPV and FFmpeg live in Local AppData.</p></div><span id='tools-status' class='status-text success'>Ready</span></article>
-      </div>
-    </section>
-
-    <div id='setup-overlay' class='setup-overlay hidden'>
-      <div class='setup-card'><b>✦</b><p class='eyebrow'>One-time preparation</p><h1>Let’s ready<br>the projection room.</h1><p>CKast downloads MPV and FFmpeg from their publishers, verifies them, and keeps them in Local AppData.</p><div id='setup-progress-wrap' class='hidden'><div class='progress'><i id='setup-progress'></i></div><small id='setup-status'>Preparing…</small></div><button id='install-tools' class='button primary'>Install playback tools</button><small>No admin access. No PATH changes.</small></div>
+        <nav class="nav" id="nav" aria-label="Sections">
+            <a class="nav-link" href="#tonight" data-route="tonight"><span data-icon="clapperboard"></span><span>Tonight</span><span class="nav-live" id="nav-live" hidden></span></a>
+            <a class="nav-link" href="#library" data-route="library"><span data-icon="film"></span><span>Library</span><span class="nav-count" id="nav-library-count"></span></a>
+            <a class="nav-link" href="#wifi" data-route="wifi"><span data-icon="wifi"></span><span>Wi-Fi check</span><span></span></a>
+            <a class="nav-link" href="#settings" data-route="settings"><span data-icon="settings-2"></span><span>Settings</span><span class="nav-alert" id="nav-settings-alert" hidden></span></a>
+            <a class="nav-link" href="#mirror" data-route="mirror" id="nav-mirror" hidden><span data-icon="cast"></span><span>Mirroring</span><span></span></a>
+        </nav>
+        <div class="sidebar-spacer"></div>
+        <section class="booth" id="booth" aria-label="Connection">
+            <div class="booth-link">
+                <span class="lamp" id="booth-lamp" data-state="waiting"><span class="lamp-strike" id="booth-strike"></span></span>
+                <div>
+                    <div class="booth-title" id="booth-title">Waiting for the TV</div>
+                    <div class="booth-detail" id="booth-detail">The TV finds this laptop by itself</div>
+                </div>
+            </div>
+            <div class="booth-divider"></div>
+            <div>
+                <div class="booth-label">This laptop</div>
+                <div class="booth-address">
+                    <span id="booth-address">—</span>
+                    <button class="icon-btn" id="booth-copy" type="button" aria-label="Copy the laptop’s address" title="Copy address"><span data-icon="copy"></span></button>
+                </div>
+                <div class="booth-label" id="booth-port">Port 8080</div>
+            </div>
+        </section>
+    </aside>
+    <div class="main">
+        <div class="titlebar"></div>
+        <div class="scroller" id="scroller">
+            <main id="views">
+                <section class="view tonight" id="view-tonight" data-route="tonight" aria-labelledby="tonight-heading"></section>
+                <section class="view" id="view-library" data-route="library" aria-labelledby="library-heading" hidden></section>
+                <section class="view" id="view-wifi" data-route="wifi" aria-labelledby="wifi-heading" hidden></section>
+                <section class="view" id="view-settings" data-route="settings" aria-labelledby="settings-heading" hidden></section>
+                <section class="view" id="view-mirror" data-route="mirror" aria-labelledby="mirror-heading" hidden></section>
+                <section class="view" id="view-blocked" aria-labelledby="blocked-heading" hidden></section>
+            </main>
+        </div>
     </div>
-
-    <dialog id='movie-dialog'>
-      <button id='close-movie-dialog' class='close'>×</button><div id='dialog-art' class='dialog-art'>CK</div><div class='dialog-copy'><p class='eyebrow'>From your library</p><h2 id='dialog-title' class='dialog-title'>Movie</h2><p id='dialog-meta'></p><p id='dialog-path'></p><div class='buttons'><button id='open-paused' class='button secondary'>Open paused</button><button id='dialog-synced-play' class='button primary'>Synced play</button></div></div>
-    </dialog>
-    <div id='toast' class='toast hidden'></div>
-    <script src='app.js'></script>
-</main></div>
-</body></html>
+</div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div class="sr-only" id="announcer" aria-live="polite"></div>
+<dialog class="sheet" id="movie-sheet" aria-labelledby="sheet-title"></dialog>
+</body>
+</html>

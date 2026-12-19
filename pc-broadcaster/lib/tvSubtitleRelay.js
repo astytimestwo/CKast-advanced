@@ -15,6 +15,9 @@ const TRACKS_FEATURE = 'pc-subtitle-tracks';
 function createTvSubtitleRelay({ timeoutMs = 10000, retryMs = 1000, autoTracks = null, autoRetryWindowMs = 30000, autoRetryDelayMs = 2000, log = () => {} } = {}) {
     let socket = null, movie = null, pending = null;
     let delaySeconds = 0;
+    // The movie delaySeconds belongs to. It outlives a dropped socket: the TV
+    // keeps its PC subtitle delay when it reconnects to the same movie.
+    let delayMovie = null;
     let manual = null;          // next manual request waiting for the slot
     let autoQueue = [];         // automatic tracks waiting for the slot
     let auto = { generation: 0, state: 'idle', tracks: [] };
@@ -143,7 +146,8 @@ function createTvSubtitleRelay({ timeoutMs = 10000, retryMs = 1000, autoTracks =
             const changed = !sameMovie(movie, next);
             if (pending && !pending.auto && !sameMovie(next, pending.message)) finish('TV movie changed; choose subtitles for the new movie.');
             if (manual && !sameMovie(next, manual.message)) rejectManual('TV movie changed; choose subtitles for the new movie.');
-            if (changed) delaySeconds = 0;
+            if (changed && !sameMovie(delayMovie, next)) delaySeconds = 0;
+            if (next) delayMovie = next;
             movie = next;
             if (changed) { if (next) startAuto(next); else cancelAuto(); }
         }

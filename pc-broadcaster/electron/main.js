@@ -1,58 +1,51 @@
+'use strict';
+// The CKast desktop window. The real service lives in backend.js; with
+// CKAST_DEMO set, demoBackend.js feeds the same window made-up states.
+
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { pathToFileURL } = require('url');
 const {
     app,
     BrowserWindow,
+    clipboard,
     dialog,
     ipcMain,
     Menu,
     nativeImage,
-    net,
+    nativeTheme,
     protocol,
+    shell,
     Tray
 } = require('electron');
-const { createAppPaths, ensureAppPaths } = require('../lib/appPaths');
-const { LibraryService } = require('../lib/libraryService');
-const { buildSessionSnapshot, restoreSession, validateSession } = require('../lib/sessionCoordinator');
-const { SessionStore } = require('../lib/sessionStore');
-const { buildLoginItemSettings, mergeSettings } = require('../lib/startupSettings');
-const { ThumbnailService } = require('../lib/thumbnailService');
-const { ToolManager } = require('../lib/toolManager');
-const { registerCoreIpc, registerDesktopIpc } = require('./ipcHandlers');
+const { registerDesktopIpc } = require('./ipcHandlers');
+const { createAppProtocolHandler } = require('./appProtocol');
+const { demoScenario } = require('../lib/desktopPlatform');
+const { createAppPaths } = require('../lib/appPaths');
 
 if (require('electron-squirrel-startup')) app.quit();
 
-const basePaths = createAppPaths({
-    appData: app.getPath('appData'),
-    localAppData: process.env.LOCALAPPDATA || path.dirname(app.getPath('userData'))
-});
-ensureAppPaths(basePaths);
-const settingsStore = new SessionStore(basePaths.settingsFile);
-const savedSettings = settingsStore.load() || {};
-let preferences = mergeSettings(savedSettings, {});
-const appPaths = createAppPaths({
-    appData: app.getPath('appData'),
-    localAppData: process.env.LOCALAPPDATA || path.dirname(app.getPath('userData')),
-    libraryRoot: preferences.libraryRoot || basePaths.libraryRoot
-});
-ensureAppPaths(appPaths);
+// CKAST_DEMO=<scenario> npm start, or npm run demo (passes --demo).
+const demoFlag = process.argv.find((arg) => arg === '--demo' || arg.startsWith('--demo='));
+const DEMO = demoScenario(process.env.CKAST_DEMO || (demoFlag ? demoFlag.split('=')[1] || '1' : ''));
+const STATUS_INTERVAL_MS = 500;
+// Dark from the first frame: the window opens in a dark room.
+const WINDOW_COLORS = { background: '#121110', symbols: '#b9b1a5' };
+const ASSETS = path.join(__dirname, 'assets');
 
-const toolManager = new ToolManager({
-    toolsDir: appPaths.toolsDir,
-    downloadsDir: appPaths.downloadsDir
-});
-const toolPaths = toolManager.applyEnvironment();
-const thumbnailService = new ThumbnailService({
-    cacheDir: appPaths.thumbnailDir,
-    ffmpegPath: toolPaths.ffmpeg
-});
-const library = new LibraryService({
-    root: appPaths.libraryRoot,
-    previewGenerator: (item) => thumbnailService.generate(item)
-});
-const sessionStore = new SessionStore(appPaths.sessionFile);
-const { actions, startNetworkServer, shutdown } = require('../server');
+// Demo mode never touches the real Electron profile. On Linux, Chromium's
+// own caches go with CKast's in ~/.cache/CKast rather than under ~/.config.
+if (DEMO) {
+    app.setPath('userData', path.join(os.tmpdir(), 'ckast-demo-profile'));
+} else if (process.platform === 'linux') {
+    try {
+        const sessionData = path.join(createAppPaths({ platform: 'linux' }).runtimeDir, 'electron');
+        fs.mkdirSync(sessionData, { recursive: true }); // setPath refuses a folder that does not exist
+        app.setPath('sessionData', sessionData);
+    } catch (_err) {
+        // Electron's default (under ~/.config) still works.
+    }
+}
 
 protocol.registerSchemesAsPrivileged([
     {
@@ -67,13 +60,13 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
+let backend = null;
 let mainWindow = null;
 let tray = null;
 let quitting = false;
 let shutdownStarted = false;
 let statusTimer = null;
-let lastSessionSavedAt = 0;
-let currentLibraryId = null;
+let publishing = false;
 
 if (!hasSingleInstanceLock) app.quit();
 
@@ -81,87 +74,36 @@ function rendererRoot() {
     return path.resolve(__dirname, '../renderer');
 }
 
-function getPreferences() {
-    return {
-        launchAtSignIn: !!preferences.launchAtSignIn
-    };
+function sendToWindow(channel, payload) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
 
-function savePreferences(patch) {
-    preferences = mergeSettings(preferences, patch);
-    settingsStore.save(preferences);
-    return getPreferences();
+// While the window is hidden or minimized nothing is polled: the laptop is
+// busy playing the movie's sound.
+function windowIsShowing() {
+    return !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
 }
 
-function applyLaunchAtSignIn(enabled) {
-    if (process.platform === 'win32' && !app.isPackaged) {
-        throw new Error('Launch at sign-in is available in the installed CKast app.');
+async function publishStatus() {
+    if (publishing || !backend || !windowIsShowing()) return;
+    publishing = true;
+    try {
+        sendToWindow('app:status', await backend.getStatus());
+    } catch (_err) {
+        // The next tick tries again.
+    } finally {
+        publishing = false;
     }
-    app.setLoginItemSettings(buildLoginItemSettings({
-        enabled,
-        execPath: process.execPath,
-        platform: process.platform
-    }));
 }
 
-function publicLibrarySnapshot() {
-    const snapshot = library.getSnapshot();
-    return {
-        ...snapshot,
-        items: snapshot.items.map((item) => ({
-            id: item.id,
-            title: item.title,
-            relativePath: item.relativePath,
-            duration: item.duration,
-            width: item.width,
-            height: item.height,
-            audioCount: item.audioCount,
-            subtitleCount: item.subtitleCount,
-            externalSubtitles: item.externalSubtitles.map((subtitle) => ({
-                fileName: subtitle.fileName,
-                language: subtitle.language,
-                filePath: subtitle.filePath
-            })),
-            hasPreview: !!item.previewPath,
-            media: item.media
-        }))
-    };
-}
-
-function getResume() {
-    const session = sessionStore.load();
-    if (!validateSession(session)) return null;
-    const libraryItem = library.getItem(session.libraryId);
-    return {
-        ...session,
-        title: libraryItem ? libraryItem.title : path.basename(
-            session.filePath,
-            path.extname(session.filePath)
-        ),
-        available: true
-    };
-}
-
-function installAppProtocol() {
-    protocol.handle('ckast', (request) => {
-        const url = new URL(request.url);
-        if (url.hostname === 'media') {
-            const item = library.getItem(decodeURIComponent(url.pathname).replace(/^\/+/, ''));
-            if (!item || !item.previewPath || !fs.existsSync(item.previewPath)) {
-                return new Response('Not found', { status: 404 });
-            }
-            return net.fetch(pathToFileURL(item.previewPath).toString());
-        }
-
-        if (url.hostname !== 'app') return new Response('Not found', { status: 404 });
-        const relativePath = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
-        const root = rendererRoot();
-        const target = path.resolve(root, relativePath);
-        if (target !== root && !target.startsWith(root + path.sep)) {
-            return new Response('Not found', { status: 404 });
-        }
-        return net.fetch(pathToFileURL(target).toString());
-    });
+function showWindow() {
+    if (!mainWindow) {
+        createWindow();
+        return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
 }
 
 function createWindow() {
@@ -170,20 +112,22 @@ function createWindow() {
         height: 860,
         minWidth: 1024,
         minHeight: 700,
-        backgroundColor: '#f4efe6',
-        title: 'CKast',
+        backgroundColor: WINDOW_COLORS.background,
+        title: DEMO ? 'CKast (demo)' : 'CKast',
+        icon: process.platform === 'win32' ? undefined : path.join(ASSETS, 'icon.png'),
         show: false,
         titleBarStyle: 'hidden',
         titleBarOverlay: {
-            color: '#f4efe6',
-            symbolColor: '#1c1b19',
-            height: 48
+            color: WINDOW_COLORS.background,
+            symbolColor: WINDOW_COLORS.symbols,
+            height: 40
         },
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
             contextIsolation: true,
             nodeIntegration: false,
-            sandbox: true
+            sandbox: true,
+            spellcheck: false
         }
     });
 
@@ -191,28 +135,20 @@ function createWindow() {
     mainWindow.webContents.on('will-navigate', (event, url) => {
         if (!url.startsWith('ckast://app/')) event.preventDefault();
     });
+    mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     mainWindow.once('ready-to-show', () => mainWindow.show());
     mainWindow.on('close', handleWindowClose);
     mainWindow.on('closed', () => {
         mainWindow = null;
     });
+    for (const event of ['show', 'restore', 'focus']) mainWindow.on(event, () => publishStatus());
     mainWindow.loadURL('ckast://app/index.html');
-}
-
-async function isCastingActive() {
-    const status = await actions.getStatus();
-    return !!(
-        (status.player && status.player.loaded) ||
-        (status.tvVideo && status.tvVideo.playbackAvailable) ||
-        (status.mirrorSync && status.mirrorSync.captureRunning)
-    );
 }
 
 function handleWindowClose(event) {
     if (quitting) return;
     event.preventDefault();
-    isCastingActive().then(async (active) => {
-        try { saveCurrentSession(await actions.getStatus()); } catch (_err) { }
+    backend.isPlaybackActive().then(async (active) => {
         if (!active) {
             quitting = true;
             app.quit();
@@ -221,10 +157,10 @@ function handleWindowClose(event) {
 
         const result = await dialog.showMessageBox(mainWindow, {
             type: 'question',
-            title: 'CKast is still active',
-            message: 'Playback or casting is still active.',
-            detail: 'Choose whether to stop CKast, keep it running in the system tray, or return to the app.',
-            buttons: ['Stop and Exit', 'Keep Running', 'Cancel'],
+            title: 'A movie is playing',
+            message: 'CKast is playing the movie’s sound on this laptop.',
+            detail: 'Stop and Quit ends the laptop sound. Keep Running closes only the window; open CKast again to bring it back.',
+            buttons: ['Stop and Quit', 'Keep Running', 'Cancel'],
             defaultId: 2,
             cancelId: 2,
             noLink: true
@@ -232,8 +168,7 @@ function handleWindowClose(event) {
 
         if (result.response === 0) {
             quitting = true;
-            try { await actions.stopPlayer(); } catch (_err) { }
-            try { actions.stopMirror(); } catch (_err) { }
+            await backend.stopEverything();
             app.quit();
         } else if (result.response === 1) {
             mainWindow.hide();
@@ -244,20 +179,12 @@ function handleWindowClose(event) {
 }
 
 function createTray() {
-    tray = new Tray(nativeImage.createEmpty());
-    tray.setToolTip('CKast');
+    const image = nativeImage.createFromPath(path.join(ASSETS, 'tray.png'));
+    tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image);
+    tray.setToolTip(DEMO ? 'CKast (demo)' : 'CKast');
     tray.setContextMenu(Menu.buildFromTemplate([
-        {
-            label: 'Open CKast',
-            click: () => {
-                if (!mainWindow) createWindow();
-                else mainWindow.show();
-            }
-        },
-        {
-            label: 'Stop Playback',
-            click: () => actions.stopPlayer().catch(() => {})
-        },
+        { label: 'Open CKast', click: showWindow },
+        { label: 'Stop Laptop Sound', click: () => backend.services.stopPlayer().catch(() => {}) },
         { type: 'separator' },
         {
             label: 'Quit',
@@ -267,153 +194,49 @@ function createTray() {
             }
         }
     ]));
-    tray.on('double-click', () => {
-        if (mainWindow) mainWindow.show();
-    });
+    tray.on('double-click', showWindow);
 }
 
-function saveCurrentSession(status) {
-    if (!status.player || !status.player.loaded || !status.player.filePath) return;
-    const item = library.items.find((candidate) =>
-        path.resolve(candidate.filePath).toLowerCase() ===
-        path.resolve(status.player.filePath).toLowerCase()
-    );
-    if (item) currentLibraryId = item.id;
-    sessionStore.save(buildSessionSnapshot({
-        libraryId: currentLibraryId,
-        filePath: status.player.filePath,
-        status
-    }));
+async function createBackendForMode() {
+    if (DEMO) {
+        const { createDemoBackend } = require('./demoBackend');
+        return createDemoBackend({ scenario: DEMO, platform: process.platform });
+    }
+    const { createBackend } = require('./backend');
+    return createBackend({ app, dialog, shell, clipboard, getWindow: () => mainWindow });
 }
-
-function startStatusPublisher() {
-    statusTimer = setInterval(async () => {
-        try {
-            const status = await actions.getStatus();
-            if (Date.now() - lastSessionSavedAt >= 5000) {
-                saveCurrentSession(status);
-                lastSessionSavedAt = Date.now();
-            }
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('app:status-changed', {
-                    ...status,
-                    currentLibraryId
-                });
-            }
-        } catch (_err) { }
-    }, 500);
-}
-
-const desktopServices = {
-    getOverview: async () => ({
-        setup: toolManager.getStatus(),
-        library: publicLibrarySnapshot(),
-        resume: getResume(),
-        preferences: getPreferences()
-    }),
-    installTools: async () => {
-        const result = await toolManager.ensureInstalled();
-        await library.scan();
-        library.startWatching();
-        return result;
-    },
-    getLibrary: () => publicLibrarySnapshot(),
-    scanLibrary: async () => {
-        if (!toolManager.getStatus().ready) {
-            throw new Error('Finish CKast setup before scanning your library.');
-        }
-        await library.scan();
-        return publicLibrarySnapshot();
-    },
-    chooseTvSubtitle: async () => {
-        const result = await dialog.showOpenDialog(mainWindow, {
-            title: 'Send SRT subtitles to the current TV movie',
-            properties: ['openFile'], filters: [{ name: 'SubRip subtitles', extensions: ['srt'] }]
-        });
-        if (result.canceled || !result.filePaths[0]) return { canceled: true };
-        return actions.sendTvSubtitle(result.filePaths[0]);
-    },
-    chooseLibraryRoot: async () => {
-        const result = await dialog.showOpenDialog(mainWindow, {
-            title: 'Choose your CKast movie folder',
-            defaultPath: library.root,
-            properties: ['openDirectory', 'createDirectory']
-        });
-        if (result.canceled || !result.filePaths[0]) return publicLibrarySnapshot();
-        library.setRoot(result.filePaths[0]);
-        savePreferences({ libraryRoot: result.filePaths[0] });
-        if (toolManager.getStatus().ready) {
-            await library.scan();
-            library.startWatching();
-        }
-        return publicLibrarySnapshot();
-    },
-    openLibraryItem: async (id) => {
-        const item = library.getItem(id);
-        if (!item) throw new Error('That movie is no longer in your CKast library.');
-        currentLibraryId = item.id;
-        return actions.openMedia({ filePath: item.filePath });
-    },
-    setLaunchAtSignIn: async (enabled) => {
-        const launchAtSignIn = !!enabled;
-        applyLaunchAtSignIn(launchAtSignIn);
-        return savePreferences({ launchAtSignIn });
-    },
-    getResume,
-    restoreResume: async () => {
-        const session = sessionStore.load();
-        if (!validateSession(session)) throw new Error('There is no available session to resume.');
-        currentLibraryId = session.libraryId || null;
-        return restoreSession(session, actions);
-    }
-};
-
-toolManager.on('status', (status) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('setup:status-changed', status);
-    }
-});
-library.on('changed', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('library:changed', publicLibrarySnapshot());
-    }
-});
 
 app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    if (mainWindow) showWindow();
 });
 
-app.whenReady().then(async () => {
-    if (app.isPackaged) {
-        app.setLoginItemSettings(buildLoginItemSettings({
-            enabled: preferences.launchAtSignIn,
-            execPath: process.execPath,
-            platform: process.platform
+if (hasSingleInstanceLock) {
+    app.whenReady().then(async () => {
+        nativeTheme.themeSource = 'dark';
+        backend = await createBackendForMode();
+        protocol.handle('ckast', createAppProtocolHandler({
+            rendererRoot: rendererRoot(),
+            artworkPath: (id) => backend.artworkPath(id)
         }));
-    }
-    installAppProtocol();
-    registerCoreIpc(ipcMain, actions);
-    registerDesktopIpc(ipcMain, desktopServices);
-    try {
-        await startNetworkServer();
-    } catch (err) {
-        dialog.showErrorBox(
-            'CKast could not start',
-            'Port 8080 is unavailable. Close the other application using it, then reopen CKast.\n\n' + err.message
-        );
-        app.quit();
-        return;
-    }
-    createTray();
-    createWindow();
-    startStatusPublisher();
-    if (toolManager.getStatus().ready) {
-        library.scan().then(() => library.startWatching()).catch(() => {});
-    }
-});
+        registerDesktopIpc(ipcMain, backend.services);
+        backend.on('status', () => publishStatus());
+        backend.on('library', () => sendToWindow('library:changed', backend.getLibrary()));
+        backend.on('tools', () => sendToWindow('tools:changed', backend.getTools()));
+        createTray();
+        createWindow();
+        statusTimer = setInterval(publishStatus, STATUS_INTERVAL_MS);
+        await backend.start();
+        if (DEMO && process.env.CKAST_DEMO_CAPTURE) {
+            require('./demoCapture').captureDemo({ app, getWindow: () => mainWindow, backend, outputDir: process.env.CKAST_DEMO_CAPTURE })
+                .then(() => { quitting = true; app.quit(); })
+                .catch((err) => { console.error('[demo capture]', err); app.exit(1); });
+        }
+    }).catch((err) => {
+        // Nothing else can be shown if CKast could not even set itself up.
+        dialog.showErrorBox('CKast could not start', (err && err.message) || String(err));
+        app.exit(1);
+    });
+}
 
 app.on('window-all-closed', () => {
     if (quitting) app.quit();
@@ -422,12 +245,11 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
     quitting = true;
     if (statusTimer) clearInterval(statusTimer);
-    library.stopWatching();
 });
 
 app.on('will-quit', (event) => {
-    if (shutdownStarted) return;
+    if (shutdownStarted || !backend) return;
     shutdownStarted = true;
     event.preventDefault();
-    shutdown('electron_quit').finally(() => app.exit(0));
+    backend.shutdown('electron_quit').catch(() => {}).finally(() => app.exit(0));
 });

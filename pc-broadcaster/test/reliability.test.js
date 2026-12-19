@@ -68,3 +68,23 @@ test('TV pairing preferences survive a new settings instance', () => {
     settings = load(); assert.equal(settings.get('urlDropCode'), '1234'); assert.equal(settings.get('pcAudioIp'), '192.168.1.2');
 });
 
+
+test('a missing match is explained as nothing found or several candidates', () => {
+    const { explainMissingMatch, findMatchingCandidates } = require('../lib/mediaMatcher');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ckast-explain-'));
+    try {
+        fs.mkdirSync(path.join(root, 'one'));
+        fs.mkdirSync(path.join(root, 'two'));
+        fs.writeFileSync(path.join(root, 'one', 'Same.mkv'), '');
+        fs.writeFileSync(path.join(root, 'two', 'Same.mkv'), '');
+        fs.writeFileSync(path.join(root, 'Solo.mp4'), '');
+        assert.deepEqual(explainMissingMatch([root], 'Nothing.mkv'), { reason: 'none', candidates: [] });
+        const twin = explainMissingMatch([root], 'same.MKV');
+        assert.equal(twin.reason, 'ambiguous');
+        assert.equal(twin.candidates.length, 2);
+        assert.deepEqual(explainMissingMatch([root], 'Solo.mkv'), { reason: 'found', candidates: [path.join(root, 'Solo.mp4')] });
+        assert.deepEqual(findMatchingCandidates([root], ''), { exact: [], alternate: [] });
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});

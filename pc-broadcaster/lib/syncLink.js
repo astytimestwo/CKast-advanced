@@ -3,6 +3,10 @@
 const os = require('os');
 
 const OPEN = 1;
+// Pings carry one byte. Under Electron 43's Node (24.23) a frame with an
+// empty payload closed the socket, which dropped the TV every 5 s in the
+// desktop app. The TV answers any ping by itself, with the same byte.
+const PING_PAYLOAD = Buffer.from('k');
 
 /* GET /ckast/hello lets the TV find this laptop by scanning its subnet. */
 function registerDiscovery(app, { name = os.hostname(), port = 8080 } = {}) {
@@ -35,7 +39,7 @@ function startSyncHeartbeat(ws, { intervalMs = 2000, pingIntervalMs = 5000 } = {
             return;
         }
         pongSincePing = false;
-        try { ws.ping(); } catch (_) { /* next tick terminates */ }
+        try { ws.ping(PING_PAYLOAD); } catch (_) { /* next tick terminates */ }
     }, pingIntervalMs);
 
     if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
@@ -55,4 +59,4 @@ function startSyncHeartbeat(ws, { intervalMs = 2000, pingIntervalMs = 5000 } = {
     return stop;
 }
 
-module.exports = { registerDiscovery, startSyncHeartbeat };
+module.exports = { registerDiscovery, startSyncHeartbeat, PING_PAYLOAD };

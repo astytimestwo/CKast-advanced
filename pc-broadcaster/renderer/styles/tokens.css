@@ -1,0 +1,93 @@
+/* CKast: the projection booth. Near-black warm neutrals, one projector-lamp
+   amber, Instrument Sans for the interface and figures, Instrument Serif for
+   film titles only. Fonts ship with the app (SIL Open Font License). */
+
+@font-face {
+    font-family: 'Instrument Sans';
+    src: url('../fonts/instrument-sans-latin.woff2') format('woff2');
+    font-weight: 400 700;
+    font-stretch: 75% 100%;
+    font-style: normal;
+    font-display: block;
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Instrument Sans';
+    src: url('../fonts/instrument-sans-latin-ext.woff2') format('woff2');
+    font-weight: 400 700;
+    font-stretch: 75% 100%;
+    font-style: normal;
+    font-display: block;
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'Instrument Serif';
+    src: url('../fonts/instrument-serif-latin.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Instrument Serif';
+    src: url('../fonts/instrument-serif-latin-ext.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+    color-scheme: dark;
+
+    /* Neutrals, warm and very low in saturation: the booth after lights-out. */
+    --ink-0: #0e0d0c;
+    --ink-1: #131211;
+    --ink-2: #1a1917;
+    --ink-3: #232120;
+    --ink-4: #2d2a27;
+    --film-base: #0a0908;
+    --line: rgb(236 230 218 / 0.08);
+    --line-strong: rgb(236 230 218 / 0.14);
+    --text-1: #ece6da;
+    --text-2: #ada597;
+    --text-3: #8c857a;
+
+    /* The projector lamp: the only accent. Primary action, live states, the gate. */
+    --lamp: #e9a94f;
+    --lamp-hover: #f0b768;
+    --lamp-ink: #1c1307;
+    --lamp-line: rgb(233 169 79 / 0.55);
+    --lamp-wash: rgb(233 169 79 / 0.1);
+
+    --good: #63bf8f;
+    --good-wash: rgb(99 191 143 / 0.12);
+    --bad: #e5735f;
+    --bad-wash: rgb(229 115 95 / 0.12);
+
+    --font-sans: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-title: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+
+    --radius-tag: 6px;
+    --radius-control: 8px;
+    --radius-card: 14px;
+    --radius-panel: 18px;
+
+    --titlebar: 40px;
+    --sidebar: 248px;
+    --page-x: 32px;
+
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --fast: 140ms;
+    --menu: 200ms;
+    --enter: 380ms;
+
+    /* The film strip: one frame is 1/24 s, so the lip-sync offset is drawn to scale. */
+    --frame-w: 112px;
+    --frame-h: 63px;
+    --frame-gap: 8px;
+    --frame-pitch: calc(var(--frame-w) + var(--frame-gap));
+}

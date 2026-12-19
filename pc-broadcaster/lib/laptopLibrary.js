@@ -503,8 +503,18 @@ async function resolveInsideRoot(root, segments) {
 
 // ---------------------------------------------------------------- module
 
+// The bitrate cap for streaming to the TV: an explicit option, then
+// CKAST_MAX_MBPS, then 25 Mbps. The desktop app marks movies with the same cap.
+function resolveMaxMbps(options = {}, env = process.env) {
+    if (Number.isFinite(options.maxMbps)) return options.maxMbps;
+    return Number(env.CKAST_MAX_MBPS) > 0 ? Number(env.CKAST_MAX_MBPS) : DEFAULT_MAX_MBPS;
+}
+
 function registerLaptopLibrary(app, options = {}) {
-    const root = path.resolve(options.root);
+    // root may be a function, so the desktop app can move the movie folder
+    // while the service runs.
+    const rootOption = options.root;
+    const currentRoot = () => path.resolve(typeof rootOption === 'function' ? rootOption() : rootOption);
     const log = typeof options.log === 'function' ? options.log : () => {};
     const reportError = typeof options.reportError === 'function'
         ? options.reportError
@@ -545,9 +555,7 @@ function registerLaptopLibrary(app, options = {}) {
         return cached.stripPromise;
     }
 
-    const maxMbps = Number.isFinite(options.maxMbps)
-        ? options.maxMbps
-        : (Number(process.env.CKAST_MAX_MBPS) > 0 ? Number(process.env.CKAST_MAX_MBPS) : DEFAULT_MAX_MBPS);
+    const maxMbps = resolveMaxMbps(options);
     const warnedNoStrip = new Set();
 
     function setCommonHeaders(res) {
@@ -583,7 +591,7 @@ function registerLaptopLibrary(app, options = {}) {
     app.get('/library/list', async (req, res) => {
         try {
             const segments = splitListPath(req.query.path);
-            const { absolutePath, stat } = await resolveInsideRoot(root, segments);
+            const { absolutePath, stat } = await resolveInsideRoot(currentRoot(), segments);
             if (!stat.isDirectory()) throw new HttpError(404, 'Not a folder');
 
             const names = await fs.promises.readdir(absolutePath);
@@ -644,7 +652,7 @@ function registerLaptopLibrary(app, options = {}) {
             if (typeof mode !== 'string' || !AUDIO_MODES.has(mode)) throw new HttpError(400, 'audio must be void, type, codec or keep');
 
             const segments = splitFileUrlPath(req.path);
-            const { absolutePath, stat } = await resolveInsideRoot(root, segments);
+            const { absolutePath, stat } = await resolveInsideRoot(currentRoot(), segments);
             if (!stat.isFile()) throw new HttpError(404, 'File not found');
             const extension = path.extname(absolutePath).toLowerCase();
             if (!VIDEO_EXTENSIONS.has(extension)) throw new HttpError(404, 'File not found');
@@ -722,7 +730,7 @@ function registerLaptopLibrary(app, options = {}) {
     });
 
     return {
-        root,
+        get root() { return currentRoot(); },
         clearCache: () => probeCache.clear()
     };
 }
@@ -750,6 +758,8 @@ function watchStreamRate(source, name, log) {
 
 module.exports = {
     registerLaptopLibrary,
+    resolveMaxMbps,
+    averageMbps,
     probeMediaFile,
     buildAudioPatches,
     applyPatches,

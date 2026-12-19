@@ -213,3 +213,36 @@ test('real ffmpeg extracts English and Hindi tracks from a small MKV', { skip: !
     assert.match(tracks[0].text, /Hello there/);
     assert.match(tracks[1].text, /नमस्ते/);
 });
+
+test('picture-based subtitle streams are reported with their language, never selected', () => {
+    const { pictureSubtitleStreams } = require('../lib/laptopSubtitles');
+    const probe = { streams: [
+        stream(2, 'hdmv_pgs_subtitle', 'eng', 'English'),
+        stream(3, 'dvd_subtitle', 'hin'),
+        stream(4, 'subrip', 'eng'),
+        stream(5, 'dvb_subtitle', ''),
+        { index: 1, codec_type: 'audio', codec_name: 'eac3' }
+    ] };
+    assert.deepEqual(pictureSubtitleStreams(probe), [
+        { index: 2, codec: 'hdmv_pgs_subtitle', lang: 'eng' },
+        { index: 3, codec: 'dvd_subtitle', lang: 'hin' },
+        { index: 5, codec: 'dvb_subtitle', lang: null }
+    ]);
+    assert.deepEqual(selectEmbeddedTracks(probe).map(track => track.streamIndex), [4]);
+    assert.deepEqual(pictureSubtitleStreams(null), []);
+});
+
+test('the desktop app can ask what the last look at a TV movie found', async t => {
+    const lib = tempLibrary(t);
+    write(path.join(lib.library, 'Remux.2160p.mkv'), 'video');
+    const { run } = fakeRun([stream(2, 'hdmv_pgs_subtitle', 'eng'), stream(3, 'hdmv_pgs_subtitle', 'hin')]);
+    const subs = subtitlesFor(lib, run);
+    assert.equal(subs.findingsFor('Remux.2160p.mkv'), null);
+    assert.deepEqual(await subs.collect('Remux.2160p.mkv'), []);
+    const found = subs.findingsFor('E:\\USB\\Remux.2160p.mkv');
+    assert.equal(found.moviePath, path.join(lib.library, 'Remux.2160p.mkv'));
+    assert.deepEqual(found.pictureStreams.map(item => item.lang), ['eng', 'hin']);
+    assert.equal(found.textTracks, 0);
+    assert.equal(found.sidecars, 0);
+    assert.equal(subs.findingsFor(''), null);
+});

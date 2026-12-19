@@ -29,10 +29,14 @@ const {
 } = require('./lib/fileSync');
 const { DEFAULT_LIBRARY_ROOT, createAppPaths } = require('./lib/appPaths');
 const { createTvUsbSyncSession } = require('./lib/tvUsbSyncSession');
+const { createSyncStatus } = require('./lib/syncStatus');
 
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
+// ws re-emits the HTTP server's errors. Without a listener a busy port would
+// throw from inside listen(); startNetworkServer reports it instead.
+wss.on('error', () => {});
 const player = new MpvController();
 const fileVideo = new FileVideoStreamer();
 const desktopCapture = new DesktopCapture();
@@ -565,15 +569,35 @@ const mediaDirs = [
     )
 ];
 
-const { findMatchingMedia } = require('./lib/mediaMatcher');
+const { findMatchingMedia, explainMissingMatch } = require('./lib/mediaMatcher');
 function findLocalMatchingFile(targetFileName) {
     return findMatchingMedia(mediaDirs, targetFileName);
+}
+
+// The desktop app's movie folder. Matching, laptop subtitles and the TV's
+// Laptop source all read mediaDirs, so they follow the change at once.
+function setMediaRoot(directory) {
+    if (typeof directory !== 'string' || !directory.trim()) throw new Error('Choose a movie folder.');
+    mediaDirs[0] = path.resolve(directory);
+    missingExplanation = null;
+    return { mediaRoot: mediaDirs[0] };
+}
+
+// Why the TV's movie has no laptop copy. Walking the folder is not free, so
+// the answer is kept for a few seconds while the status is polled.
+let missingExplanation = null;
+function explainMissing(file) {
+    const now = Date.now();
+    if (!missingExplanation || missingExplanation.file !== file || now - missingExplanation.at > 10000) {
+        missingExplanation = { file, at: now, value: explainMissingMatch(mediaDirs, file) };
+    }
+    return missingExplanation.value;
 }
 
 // The TV's "Laptop" source: browse the library and stream files with their
 // audio hidden, so the TV shows the picture while MPV plays the sound.
 require('./lib/laptopLibrary').registerLaptopLibrary(app, {
-    root: mediaDirs[0],
+    root: () => mediaDirs[0],
     log: (message) => console.log(message),
     reportError
 });
@@ -601,7 +625,9 @@ require('./lib/subtitlePage').registerSubtitlePage(app, tvSubtitles);
 const { registerDiscovery, startSyncHeartbeat } = require('./lib/syncLink');
 registerDiscovery(app);
 // Laptop -> TV Wi-Fi check: open http://<laptop-ip>:8080/speedtest in the TV browser.
-require('./lib/speedTest').registerSpeedTest(app, { log: (message) => console.log(message) });
+const speedTest = require('./lib/speedTest').registerSpeedTest(app, { log: (message) => console.log(message) });
+// Read-only view of the /sync link for the desktop app.
+const syncStatus = createSyncStatus();
 let activeUsbSync = null;
 function handleTvUsbSyncConnection(ws, req) {
     console.log('[CKast Sync] TV USB Video player connected from ' + req.socket.remoteAddress);
@@ -612,10 +638,14 @@ function handleTvUsbSyncConnection(ws, req) {
         beforeApply = activeUsbSync.session.whenIdle();
         activeUsbSync.socket.close(1000, 'Superseded PC audio connection');
     }
+    syncStatus.attach(ws, req);
     const syncSession = createTvUsbSyncSession({
         player,
         beforeApply,
-        send: (payload) => { if (ws.readyState === 1) ws.send(JSON.stringify(payload)); },
+        send: (payload) => {
+            syncStatus.observeReply(ws, payload);
+            if (ws.readyState === 1) ws.send(JSON.stringify(payload));
+        },
         findLocalMatchingFile,
         mediaDirectory: mediaDirs[0],
         log: (message) => console.log(message),
@@ -626,13 +656,20 @@ function handleTvUsbSyncConnection(ws, req) {
     startSyncHeartbeat(ws); // stops itself when the socket closes
 
     ws.on('message', (message, isBinary) => {
-        if (!isBinary) { try { tvSubtitles.receive(ws, JSON.parse(message.toString('utf8'))); } catch (_) {} }
+        if (!isBinary) {
+            try {
+                const payload = JSON.parse(message.toString('utf8'));
+                syncStatus.observe(ws, payload);
+                tvSubtitles.receive(ws, payload);
+            } catch (_) {}
+        }
         syncSession.receive(message, isBinary);
     });
 
     ws.on('close', () => {
         syncSession.close();
         tvSubtitles.detach(ws);
+        syncStatus.detach(ws);
         console.log('[CKast Sync] TV USB Video player disconnected');
     });
 
@@ -724,11 +761,30 @@ function startCapture() {
     desktopCapture.start((chunk) => sendTvSegment(chunk, 'desktop'));
 }
 
+// What the TV and the laptop are doing, for the desktop app. Read-only.
+function getSyncLinkStatus() {
+    const link = syncStatus.getStatus();
+    if (link.laptop && link.laptop.state === 'missing' && link.movie) {
+        link.laptop.explanation = explainMissing(link.movie.file);
+    }
+    return link;
+}
+
+function getTvSubtitleStatus(link) {
+    const status = tvSubtitles.getStatus();
+    const file = link.movie ? link.movie.file : status.movie;
+    return { ...status, laptopFindings: file ? laptopSubtitles.findingsFor(file) : null };
+}
+
 async function getStatus() {
     const status = await player.refreshCoreProperties();
+    const syncLink = getSyncLinkStatus();
     return {
         player: status,
-        tvSubtitles: tvSubtitles.getStatus(),
+        syncLink,
+        speedTest: speedTest.getStatus(),
+        mediaRoot: mediaDirs[0],
+        tvSubtitles: getTvSubtitleStatus(syncLink),
         tvVideo: fileVideo.getStatus(),
         tvSyncState: S.tvSyncState,
         sync: {
@@ -804,6 +860,20 @@ async function setAudioDelay(options = {}) {
     return { player: playerStatus, mirrorSync: getMirrorSyncState() };
 }
 
+// Sound earlier (negative) or later (positive) by deltaSeconds.
+async function nudgeAudioDelay(options = {}) {
+    const deltaSeconds = Number(options.deltaSeconds) || 0;
+    const currentDelay = Number(player.getStatus().audioDelay) || 0;
+    const nextDelay = calculateAudioDelaySeconds(currentDelay, deltaSeconds);
+    const status = await player.setAudioDelay(nextDelay);
+    return { player: status, mirrorSync: getMirrorSyncState() };
+}
+
+// The TV subtitle delay, the same request the local subtitle page sends.
+async function setTvSubtitleDelay(options = {}) {
+    return tvSubtitles.setDelay(Number(options.delaySeconds));
+}
+
 async function stopPlayer() {
     clearSyncResume();
     disarmAutoAudioFollow();
@@ -870,6 +940,10 @@ const actions = {
     setVolume,
     setAudioTrack,
     setAudioDelay,
+    nudgeAudioDelay,
+    setTvSubtitleDelay,
+    setMediaRoot,
+    getMediaRoot: () => mediaDirs[0],
     stopPlayer,
     startTvVideo,
     stopTvVideo,
@@ -968,15 +1042,8 @@ app.post('/api/player/audio-delay', asyncRoute(async (req, res) => {
 }));
 
 app.post('/api/player/audio-delay/nudge', asyncRoute(async (req, res) => {
-    const deltaSeconds = Number(req.body && req.body.deltaSeconds) || 0;
-    const currentDelay = Number(player.getStatus().audioDelay) || 0;
-    const nextDelay = calculateAudioDelaySeconds(currentDelay, deltaSeconds);
-    const status = await player.setAudioDelay(nextDelay);
-    res.json({
-        success: true,
-        player: status,
-        mirrorSync: getMirrorSyncState()
-    });
+    const result = await nudgeAudioDelay({ deltaSeconds: req.body && req.body.deltaSeconds });
+    res.json({ success: true, ...result });
 }));
 
 app.post('/api/player/mirror/sync-audio', asyncRoute(async (req, res) => {
@@ -1182,7 +1249,10 @@ function handleShutdownSignal(signal) {
         });
 }
 
-server.once('error', (err) => {
+// A failed listen() (port 8080 taken) is reported by startNetworkServer, so
+// the desktop app can say so and try again. Errors after that shut down.
+server.on('error', (err) => {
+    if (!server.listening) return;
     reportError('server_error', err);
     shutdown('server_error').catch((shutdownError) => {
         reportError('shutdown_after_server_error_failed', shutdownError);
@@ -1236,7 +1306,11 @@ if (require.main === module) {
         console.log(`\nCKast TV service running on port ${PORT}`);
         warmLaptopSubtitles().catch((err) => reportError('subtitle_warmup_failed', err));
     }).catch((err) => {
-        reportError('server_start_failed', err);
+        if (err && err.code === 'EADDRINUSE') {
+            console.error(`[!] Port ${PORT} is already in use. Is CKast already running, in the desktop app or another terminal?`);
+        } else {
+            reportError('server_start_failed', err);
+        }
         process.exitCode = 1;
     });
 }

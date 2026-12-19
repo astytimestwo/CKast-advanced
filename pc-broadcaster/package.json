@@ -8,11 +8,13 @@
   "main": "electron/main.js",
   "scripts": {
     "start": "electron-forge start",
+    "demo": "electron-forge start -- --demo",
+    "demo:browser": "node scripts/demo-server.js",
     "start:service": "node server.js",
     "package": "electron-forge package",
     "make": "electron-forge make",
     "test": "node --test",
-    "check": "node --check server.js && node --check electron/main.js && node --check electron/preload.js && node --check electron/ipcHandlers.js && node --check renderer/app.js && node --check lib/fileVideoStreamer.js && node --check lib/libraryService.js && node --check lib/sessionCoordinator.js && node --check lib/startupSettings.js && node --check lib/thumbnailService.js && node --check lib/toolManager.js && node --check lib/tvUsbSyncSession.js"
+    "check": "node --check server.js && node --check electron/main.js && node --check electron/preload.js && node --check electron/ipcHandlers.js && node --check electron/backend.js && node --check electron/appProtocol.js && node --check electron/demoBackend.js && node --check electron/demoCapture.js && node --check lib/fileVideoStreamer.js && node --check lib/libraryService.js && node --check lib/sessionCoordinator.js && node --check lib/startupSettings.js && node --check lib/thumbnailService.js && node --check lib/toolManager.js && node --check lib/tvUsbSyncSession.js && node --check lib/syncStatus.js && node --check lib/mediaMatcher.js && node --check lib/speedTest.js && node --check lib/laptopSubtitles.js && node --check lib/laptopLibrary.js && node --check lib/systemTools.js && node --check lib/networkAddresses.js && node --check lib/linuxAutostart.js && node --check lib/libraryView.js && node --check lib/desktopPlatform.js && node --check scripts/make-icons.js && node --check scripts/demo-server.js && node --check renderer/js/app.mjs && node --check renderer/js/model.mjs && node --check renderer/js/format.mjs && node --check renderer/js/dom.mjs && node --check renderer/js/motion.mjs && node --check renderer/js/gate.mjs && node --check renderer/js/icons.mjs && node --check renderer/js/views/shell.mjs && node --check renderer/js/views/tonight.mjs && node --check renderer/js/views/library.mjs && node --check renderer/js/views/wifi.mjs && node --check renderer/js/views/settings.mjs && node --check renderer/js/views/mirror.mjs && node --check renderer/js/views/blocked.mjs && node --check renderer/demo/demoEngine.mjs && node --check renderer/demo/browserBridge.mjs"
   },
   "engines": {
     "node": ">=20"
