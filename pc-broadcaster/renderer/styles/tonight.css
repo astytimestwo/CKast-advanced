@@ -1,0 +1,847 @@
+/* Tonight: what is on the TV, the film strip, lip sync, subtitles, sound. */
+
+.tonight {
+    display: grid;
+    gap: 24px;
+}
+
+.hero {
+    display: grid;
+    gap: 8px;
+}
+
+.hero-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.state-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-tag);
+    color: var(--text-1);
+    font-size: 12px;
+}
+
+.state-chip .dot {
+    width: 6px;
+    height: 6px;
+}
+
+.hero-title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    min-width: 0;
+}
+
+.hero-title {
+    min-width: 0;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.hero-year {
+    color: var(--text-3);
+    font: 400 28px/1 var(--font-title);
+}
+
+.hero-file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--text-2);
+    font-size: 13px;
+}
+
+.hero-file .icon {
+    width: 16px;
+    height: 16px;
+}
+
+.hero-file[data-state='found'] .icon {
+    color: var(--good);
+}
+
+.hero-file[data-state='missing'] .icon,
+.hero-file[data-state='ambiguous'] .icon,
+.hero-file[data-state='failed'] .icon {
+    color: var(--lamp);
+}
+
+.hero-file .file-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hero-body {
+    max-width: 64ch;
+    color: var(--text-2);
+    font-size: 15px;
+    line-height: 24px;
+}
+
+.hero-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+}
+
+/* The address to type into the TV, large enough to read from the sofa. */
+.address-card {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px 24px;
+    width: fit-content;
+    min-width: 360px;
+    margin-top: 8px;
+    padding: 16px 16px 16px 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--ink-2);
+}
+
+.address-card .meta {
+    grid-column: 1;
+}
+
+.address-value {
+    grid-column: 1;
+    font-size: 36px;
+    line-height: 40px;
+}
+
+.address-card .btn {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+}
+
+.address-others {
+    grid-column: 1;
+    color: var(--text-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin-top: 8px;
+    color: var(--text-2);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+.facts strong {
+    color: var(--text-1);
+    font-weight: 500;
+}
+
+/* The gate ---------------------------------------------------------------
+   A 35 mm strip running past the projector gate: frames of the movie on
+   top, its optical soundtrack below. The two lanes move together while the
+   movie plays, and the soundtrack slides against the frames by the lip-sync
+   offset, at true scale (one frame = 1/24 s). */
+
+.gate {
+    --gate-x: 38%;
+    --sync-shift: 0px;
+    --sync-scale: 0;
+    display: grid;
+    gap: 12px;
+}
+
+.gate-film {
+    position: relative;
+    height: 132px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--film-base);
+    contain: strict;
+}
+
+.gate-track {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: grid;
+    grid-template-rows: 12px var(--frame-h) 28px 12px;
+    row-gap: 4px;
+    padding: 2px 0;
+    will-change: transform;
+}
+
+.gate-perfs {
+    background-image: linear-gradient(90deg, transparent 0 6px, rgb(236 230 218 / 0.1) 6px 14px, transparent 14px 20px);
+    background-size: 20px 8px;
+    background-position: 0 2px;
+    background-repeat: repeat-x;
+}
+
+.gate-frames {
+    display: flex;
+    gap: var(--frame-gap);
+}
+
+.gate-frame {
+    position: relative;
+    flex: none;
+    width: var(--frame-w);
+    height: var(--frame-h);
+    overflow: hidden;
+    border-radius: 3px;
+    background-color: var(--ink-3);
+    background-size: cover;
+    background-position: 50% 50%;
+}
+
+/* Film leader while there is no movie: countdown numbers, no picture. */
+.gate-frame[data-leader] {
+    display: grid;
+    place-items: center;
+    background: #191715;
+    color: rgb(236 230 218 / 0.2);
+    font: 400 30px/1 var(--font-title);
+}
+
+.gate-frame[data-leader]::before {
+    content: '';
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgb(236 230 218 / 0.12);
+    border-radius: 50%;
+}
+
+.gate-sound {
+    position: relative;
+}
+
+.gate-sound svg {
+    display: block;
+}
+
+.gate-sound .wave {
+    fill: rgb(236 230 218 / 0.46);
+}
+
+.gate-sound .marks {
+    stroke: rgb(236 230 218 / 0.3);
+    stroke-width: 1;
+}
+
+.gate[data-sound='silent'] .gate-sound,
+.gate[data-mode='leader'] .gate-sound,
+.gate[data-mode='off'] .gate-sound {
+    opacity: 0.18;
+}
+
+.gate[data-sound='silent'] .gate-sound .wave {
+    fill: rgb(236 230 218 / 0.5);
+}
+
+/* Everything outside the gate is in the dark; the frame at the gate is lit. */
+.gate-shade {
+    position: absolute;
+    inset: 0;
+    background: rgb(10 9 8 / 0.66);
+    mask: linear-gradient(90deg,
+        #000 0 calc(var(--gate-x) - var(--frame-w) / 2 - 4px),
+        transparent calc(var(--gate-x) - var(--frame-w) / 2 - 4px) calc(var(--gate-x) + var(--frame-w) / 2 + 4px),
+        #000 calc(var(--gate-x) + var(--frame-w) / 2 + 4px));
+    pointer-events: none;
+    transition: background-color var(--enter) var(--ease);
+}
+
+.gate[data-lamp='off'] .gate-shade {
+    background: rgb(10 9 8 / 0.66);
+    mask: none;
+}
+
+.gate-window {
+    position: absolute;
+    top: 14px;
+    left: calc(var(--gate-x) - var(--frame-w) / 2 - 4px);
+    width: calc(var(--frame-w) + 8px);
+    height: calc(var(--frame-h) + 8px);
+    border: 1px solid var(--lamp-line);
+    border-radius: 6px;
+    pointer-events: none;
+    transition: opacity var(--enter) var(--ease);
+}
+
+.gate[data-lamp='off'] .gate-window {
+    border-color: var(--line-strong);
+    opacity: 0.6;
+}
+
+/* Where the picture is now (the line under the lit frame) and where this
+   frame's sound is (the amber mark). Together means in sync; the mark moves
+   right when the sound plays later. Transforms only, so it glides. */
+.gate-line {
+    position: absolute;
+    top: 81px;
+    left: var(--gate-x);
+    width: 1px;
+    height: 32px;
+    background: rgb(236 230 218 / 0.5);
+    pointer-events: none;
+}
+
+.gate-mark {
+    position: absolute;
+    top: 85px;
+    left: var(--gate-x);
+    width: 3px;
+    height: 28px;
+    margin-left: -1px;
+    border-radius: 2px;
+    background: var(--lamp);
+    transform: translateX(var(--sync-shift));
+    transition: transform var(--enter) var(--ease), background-color var(--fast) var(--ease);
+    pointer-events: none;
+}
+
+.gate-bracket {
+    position: absolute;
+    top: 98px;
+    left: var(--gate-x);
+    width: 1px;
+    height: 2px;
+    background: var(--lamp-line);
+    transform-origin: left center;
+    transform: scaleX(var(--sync-scale));
+    transition: transform var(--enter) var(--ease);
+    pointer-events: none;
+}
+
+.gate[data-lamp='off'] .gate-mark,
+.gate[data-sound='silent'] .gate-mark,
+.gate[data-sound='none'] .gate-mark {
+    background: var(--text-3);
+}
+
+.gate[data-sound='silent'] .gate-bracket,
+.gate[data-sound='none'] .gate-bracket {
+    opacity: 0;
+}
+
+.gate-offset {
+    position: absolute;
+    top: 87px;
+    left: var(--gate-x);
+    padding: 2px 8px;
+    border-radius: var(--radius-tag);
+    background: rgb(14 13 12 / 0.9);
+    color: var(--lamp);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    transform: translateX(calc(var(--sync-shift) + 10px));
+    transition: transform var(--enter) var(--ease);
+    pointer-events: none;
+}
+
+.gate[data-side='earlier'] .gate-offset {
+    transform: translateX(calc(var(--sync-shift) - 100% - 10px));
+}
+
+.gate-caption {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 24px;
+    color: var(--text-2);
+    font-size: 12px;
+}
+
+.gate-caption > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.gate-caption .icon {
+    width: 16px;
+    height: 16px;
+    color: var(--text-3);
+}
+
+.gate-caption > span:last-child {
+    justify-self: end;
+}
+
+.timecode {
+    color: var(--text-1);
+    font-size: 15px;
+    line-height: 20px;
+}
+
+.timeline {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    color: var(--text-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.timeline-bar {
+    position: relative;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--line-strong);
+}
+
+.timeline-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 100%;
+    border-radius: 1px;
+    background: var(--text-3);
+    transform-origin: left center;
+    transform: scaleX(var(--progress, 0));
+}
+
+/* Panels ---------------------------------------------------------------- */
+
+.tonight-grid {
+    display: grid;
+    grid-template-columns: minmax(300px, 5fr) minmax(360px, 7fr);
+    gap: 16px;
+    align-items: stretch;
+}
+
+.tonight-grid > * {
+    min-width: 0;
+}
+
+/* No laptop sound: lip sync steps aside and subtitles take the row. */
+.tonight-grid[data-lip='off'] .subtitles {
+    grid-column: 1 / -1;
+}
+
+.tonight .panel {
+    padding: 20px;
+}
+
+.panel-note {
+    margin-top: 4px;
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 20px;
+}
+
+/* Lip sync */
+.tonight .panel.lipsync {
+    display: flex;
+    flex-direction: column;
+}
+
+.lipsync[data-active='false'] .lipsync-value {
+    color: var(--text-3);
+}
+
+.lipsync-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+}
+
+.lipsync-hint {
+    margin-top: auto;
+    padding-top: 16px;
+    color: var(--text-3);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+.lipsync-value {
+    margin-top: 12px;
+    font-size: 56px;
+    line-height: 60px;
+}
+
+.lipsync[data-direction='zero'] .lipsync-value {
+    color: var(--text-2);
+}
+
+.lipsync-label {
+    margin-top: 4px;
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 20px;
+}
+
+.lipsync-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.lipsync-controls .btn {
+    justify-content: space-between;
+}
+
+.lipsync-controls kbd {
+    margin-left: auto;
+}
+
+.lipsync-undo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+    margin-left: -10px;
+}
+
+.restore {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 8px 8px 8px 12px;
+    border: 1px solid var(--lamp-line);
+    border-radius: var(--radius-control);
+    background: var(--lamp-wash);
+    color: var(--text-1);
+    font-size: 13px;
+    line-height: 18px;
+}
+
+/* Laptop sound: one compact bar across both columns; it wraps when narrow. */
+.tonight .panel.sound {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px 24px;
+    padding: 16px 20px;
+}
+
+.sound-main {
+    display: grid;
+    flex: 1 1 180px;
+    gap: 4px;
+}
+
+.sound .volume {
+    flex: 1.1 1 200px;
+}
+
+.sound .track-select {
+    flex: 1.3 1 220px;
+}
+
+.sound > .btn {
+    flex: none;
+}
+
+.sound-state {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-1);
+    font-size: 13px;
+}
+
+.sound[data-state='idle'] .sound-state {
+    color: var(--text-2);
+}
+
+.volume {
+    display: grid;
+    gap: 6px;
+}
+
+.volume-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+}
+
+.volume-meter {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 3px;
+    height: 12px;
+}
+
+.volume-meter i {
+    border-radius: 1px;
+    background: var(--ink-4);
+    transition: background-color var(--fast) var(--ease);
+}
+
+.volume-meter i[data-on] {
+    background: var(--text-2);
+}
+
+.sound[data-muted='true'] .volume-meter i[data-on] {
+    background: var(--ink-4);
+}
+
+.volume-value {
+    color: var(--text-1);
+    font-size: 15px;
+    line-height: 20px;
+}
+
+.track-select {
+    display: grid;
+    gap: 6px;
+}
+
+.track-select .select {
+    width: 100%;
+}
+
+/* Subtitles: each track travels from the laptop to the TV. */
+.subs-ends {
+    display: flex;
+    justify-content: space-between;
+    margin: 16px 0 8px;
+    color: var(--text-3);
+    font-size: 12px;
+}
+
+.subs-ends span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.subs-ends .icon {
+    width: 14px;
+    height: 14px;
+}
+
+.tracks {
+    display: grid;
+    gap: 4px;
+}
+
+.track {
+    display: grid;
+    grid-template-columns: minmax(96px, 168px) 1fr minmax(96px, auto);
+    align-items: center;
+    gap: 12px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-control);
+    background: var(--ink-1);
+}
+
+.track-label {
+    overflow: hidden;
+    color: var(--text-2);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.track[data-state='loaded'] .track-label {
+    color: var(--text-1);
+}
+
+.track-wire {
+    position: relative;
+    height: 12px;
+}
+
+.track-wire::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: 6px;
+    left: 0;
+    height: 1px;
+    background: var(--line-strong);
+}
+
+.track-wire::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    right: 0;
+    width: 8px;
+    height: 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 2px;
+}
+
+.track[data-state='loaded'] .track-wire::after {
+    border-color: var(--good);
+    background: var(--good);
+}
+
+.track-dot {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-3);
+}
+
+.track[data-stage='wire'] .track-dot {
+    background: var(--lamp);
+}
+
+.track[data-state='loaded'] .track-dot {
+    opacity: 0;
+}
+
+.track[data-state='failed'] .track-dot {
+    left: 50%;
+    background: var(--bad);
+}
+
+.track-state {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    color: var(--text-3);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.track-state .icon {
+    width: 14px;
+    height: 14px;
+}
+
+.track[data-state='loaded'] .track-state {
+    color: var(--good);
+}
+
+.track[data-state='failed'] .track-state {
+    color: var(--bad);
+}
+
+.subs-message {
+    margin-top: 16px;
+}
+
+.subs-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+}
+
+.subs-sent {
+    margin-top: 8px;
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 16px;
+}
+
+.delay {
+    display: grid;
+    gap: 6px;
+}
+
+.delay-label {
+    color: var(--text-3);
+    font-size: 12px;
+}
+
+.delay-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.delay-row .field {
+    width: 76px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.delay-row .btn {
+    min-width: 36px;
+    padding: 0 10px;
+}
+
+.help-list.candidates {
+    margin: 8px 0 4px;
+}
+
+/* Before the movie: three plain steps under the strip. */
+.guide {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--line);
+}
+
+.guide li {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 12px;
+}
+
+.guide-n {
+    color: var(--text-3);
+    font: 400 28px/24px var(--font-title);
+}
+
+.guide strong {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-1);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.guide p {
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 20px;
+}
+
+/* Banner for missing tools, above the hero. */
+.banner {
+    margin-bottom: 8px;
+}
+
+@media (max-width: 1180px) {
+    .tonight-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .film-title {
+        font-size: 44px;
+        line-height: 48px;
+    }
+}
