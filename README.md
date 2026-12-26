@@ -1,12 +1,19 @@
-# CKast
+# CKast-advanced: Samsung TV media player with the sound on your PC
 
-CKast is a local-network media system for Samsung Tizen TVs. The TV plays the video in an extended media player while the PC plays the matching audio through MPV, kept in sync over the LAN.
+Watch a film on your Samsung Tizen TV and hear it from the speakers or headphones on your PC, in sync. The TV plays the video from USB, a network share (SMB), a network address or the PC's own library. The PC plays the matching sound through MPV. You can also send an `.srt` subtitle file from the PC to the TV.
+
+**Which CKast do I want?**
+
+- **CKast-advanced** (this one): watch films, with the TV's own player and remote.
+- **[CKast](https://github.com/astytimestwo/CKast):** show your Windows desktop on the TV. Simpler, and one thing only.
+
+**Good to know first:** you need a Windows PC and a Samsung Tizen TV on the same network, and you build and sign the TV app yourself with Samsung's tools. Traffic between them isn't encrypted, so use it at home only. The TV player is built on [vlc-tizen-tv](https://github.com/PatrickSt1991/vlc-tizen-tv) (now called Tessel) and isn't made by VideoLAN.
 
 ## Components
 
 - `pc-broadcaster/` — Node.js service (plus an Electron desktop app). It indexes local media and controls MPV for PC audio.
 - `tizen-web-vlc/` — extended Tizen player for USB, SMB, and network media. Its CKast integration synchronizes locally played TV video with MPV audio on the PC through `/sync`.
-- `start-advanced.bat` — starts the Node service directly on port 8080, using `D:\ckast_d` as the default media directory.
+- `start-advanced.bat` — starts the Node service directly on port 8080, with `D:\ckast_d` as the media folder. To use your own, change the `CKAST_MEDIA_DIR` line in that file.
 
 ## Requirements
 
@@ -62,18 +69,7 @@ SMB credentials are stored unencrypted in the TV application's local storage. Pr
 
 ## Media library
 
-The default Windows library is `D:\ckast_d`. It may be changed in the desktop application's settings or with `CKAST_MEDIA_DIR` when starting the standalone service. Movies are discovered recursively. Posters and external subtitles are associated by filename stem.
-
-## Network and privacy
-
-CKast is designed for a trusted local network. Its HTTP and WebSocket traffic is not encrypted or authenticated. The extended TV player's optional phone-to-TV URL feature uses `ntfy.sh`; do not use it to transmit private URLs or credentials.
-
-See [SECURITY.md](SECURITY.md) for the trust boundary and private vulnerability reporting instructions.
-
-## Contributing and license
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. CKast is distributed under the [MIT License](LICENSE). The extended TV player contains MIT-licensed upstream work; attribution is recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
+The default folder is `D:\ckast_d`, which you probably don't have. Set your own in the desktop app's settings, or with `CKAST_MEDIA_DIR` when starting the standalone service. Movies are discovered recursively. Posters and external subtitles are associated by filename stem.
 
 ## Send PC subtitles to the extended TV player
 
@@ -106,3 +102,13 @@ an exact delay and click **Apply delay**. Positive seconds show subtitles later;
 negative seconds show them earlier (range: −60 to +60 seconds). **Reset** returns
 to zero. Send an SRT first. Adjustments affect that PC subtitle track only and
 reset when a new SRT or movie is opened. The TV package must also be updated.
+
+## Network and privacy
+
+CKast is designed for a trusted local network. Its HTTP and WebSocket traffic is not encrypted or authenticated. The extended TV player's optional phone-to-TV URL feature uses `ntfy.sh`; do not use it to transmit private URLs or credentials.
+
+See [SECURITY.md](SECURITY.md) for the trust boundary and private vulnerability reporting instructions.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. CKast is distributed under the [MIT License](LICENSE). The extended TV player contains MIT-licensed upstream work; attribution is recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
